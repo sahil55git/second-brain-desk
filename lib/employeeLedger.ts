@@ -9,9 +9,9 @@ export const ENTRY_TYPES: Record<Exclude<EntryType, "OPEN">, { label: string; si
   EARN: { label: "Salary earned", side: "credit", moves: false, help: "Adds to what the shop owes the person. Month-end salary does this for you." },
   WAGE: { label: "Daily wages", side: "credit", moves: false, help: "Days worked × the daily wage. The Daily wages tab enters many people for a day in one go." },
   BONUS: { label: "Bonus / overtime", side: "credit", moves: false, help: "Extra earned money: bonus, overtime, festival gift." },
-  ADV: { label: "Advance given", side: "debit", moves: true, help: "Money given before it is earned. It comes off the next salary by itself." },
+  ADV: { label: "Advance given", side: "debit", moves: true, help: "Money given before it is earned. It comes off the next salary by itself. At month-end you can take off only part of it." },
   PAY: { label: "Salary paid", side: "debit", moves: true, help: "Money paid out against what is owed." },
-  CUT: { label: "Deduction", side: "debit", moves: false, help: "Absent days, fine, damage. Reduces what is owed. No cash moves." },
+  CUT: { label: "Deduction", side: "debit", moves: false, help: "Fine, damage, late. Reduces what is owed. No cash moves. Absent days are taken care of by the days present at month-end, so do not enter them again here." },
 };
 export const TYPE_LABEL: Record<EntryType, string> = { ...Object.fromEntries(Object.entries(ENTRY_TYPES).map(([k, v]) => [k, v.label])), OPEN: "Opening balance" } as Record<EntryType, string>;
 
@@ -42,18 +42,48 @@ export function withRunning<T extends LedgerLine>(lines: T[], opening = 0): (T &
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Salary earned for the days present: monthly × days ÷ 30, to the rupee. */
+/** Salary earned for the days present: monthly × days ÷ 30, to the rupee. Half days count (15.5 days is 15½). */
 export function earnedForDays(monthlySalaryInr: number, daysPresent: number): number {
-  const d = Math.max(0, Math.min(31, Math.floor(daysPresent)));
+  const d = Number.isFinite(daysPresent) ? Math.max(0, Math.min(31, Math.round(daysPresent * 2) / 2)) : 0;
   return Math.round((monthlySalaryInr * d) / MONTH_DAYS);
+}
+
+export interface PayrollSettle {
+  /** Cash payable now. */
+  net: number;
+  /** How much of the advance comes off this salary. */
+  advanceRecovered: number;
+  /** Advance still with the person after this salary (0 when it is all taken off). */
+  advanceLeft: number;
+  /** This month's fines / absent-day deductions that came off. They are not an advance. */
+  deducted: number;
+  /** Negative: what the person still holds (advance + any deduction the salary could not cover). */
+  carryForward: number;
+}
+
+/**
+ * Month-end settlement for one person.
+ *  - earned   what the days present earned
+ *  - carried  the balance brought to this salary (an advance is negative); it already contains this month's deductions
+ *  - cuts     this month's deductions (fines, absent days). Counted inside `carried`, kept apart so they are not called an advance
+ *  - takeOff  how much of the advance to take off this time. Left out = all of it (it comes off by itself).
+ *             It can never be more than the advance, nor more than the salary left after the deductions.
+ */
+export function payrollSettle(earned: number, carried: number, cuts = 0, takeOff?: number | null): PayrollSettle {
+  const fines = Math.max(0, round2(cuts));
+  const before = round2(carried + fines); // the balance before this month's deductions
+  const advance = before < 0 ? -before : 0;
+  const owed = before > 0 ? before : 0;
+  const most = Math.min(advance, Math.max(0, round2(earned - fines)));
+  const asked = takeOff == null || !Number.isFinite(takeOff) ? most : Math.max(0, Math.min(round2(takeOff), most));
+  const net = Math.max(0, round2(earned + owed - fines - asked));
+  return { net, advanceRecovered: asked, advanceLeft: round2(advance - asked), deducted: fines, carryForward: round2(earned + before - fines - net) };
 }
 
 /** Month-end: earned for the month plus whatever was carried (an advance is a negative carry). */
 export function payrollNet(earned: number, carried: number): { net: number; advanceRecovered: number; carryForward: number } {
-  const total = round2(earned + carried);
-  if (total >= 0) return { net: total, advanceRecovered: carried < 0 ? -carried : 0, carryForward: 0 };
-  // Earned less than the advance: nothing to pay, the rest stays as an advance for next month.
-  return { net: 0, advanceRecovered: earned, carryForward: total };
+  const { net, advanceRecovered, carryForward } = payrollSettle(earned, carried);
+  return { net, advanceRecovered, carryForward };
 }
 
 /** Salary and movements for one selected month. Earlier entries belong in openingInr. */
