@@ -15,7 +15,7 @@ import { Dropdown, MenuBtn, MenuHead } from "@/components/barrels/Menus";
 import StaffQuick from "@/components/employees/StaffQuick";
 import { printArea } from "@/components/print/PrintButton";
 import { downloadText } from "@/components/barrels/fleet/types";
-import { ENTRY_TYPES, daysText, earnedForDays, ledgerCsv, monthLabel, monthlySalarySummary, payrollNet, TYPE_LABEL, wageAmount, type EntryType, type PayType } from "@/lib/employeeLedger";
+import { ENTRY_TYPES, daysText, earnedForDays, ledgerCsv, monthLabel, monthlySalarySummary, payrollSettle, TYPE_LABEL, wageAmount, type EntryType, type PayType } from "@/lib/employeeLedger";
 
 interface Emp {
   id: string; name: string; role: string; phone: string | null; monthlySalaryInr: number; joinDate: string; active: boolean;
@@ -26,7 +26,7 @@ interface Emp {
 interface Row { id: string; date: string; month: string; type: EntryType; creditInr: number; debitInr: number; mode: string | null; note: string | null; editNote: string | null; enteredBy: string | null; balanceInr: number }
 interface Ev { id: string; action: string; by: string; at: string; entryId: string | null; detail: Record<string, unknown> | null }
 interface LedgerData { month: string; employee: Emp; openingInr: number; creditInr: number; debitInr: number; closingInr: number; rows: Row[]; months: string[]; events: Ev[] }
-interface PayRow { id: string; name: string; role: string; monthlySalaryInr: number; payType: PayType; dailyWageInr: number | null; wageDays: number; wageEarnedInr: number; balanceInr: number; posted: boolean; salary: ReturnType<typeof monthlySalarySummary>; carriedInr: number }
+interface PayRow { id: string; name: string; role: string; monthlySalaryInr: number; payType: PayType; dailyWageInr: number | null; wageDays: number; wageEarnedInr: number; balanceInr: number; posted: boolean; salary: ReturnType<typeof monthlySalarySummary>; carriedInr: number; cutsInr: number; advanceInr: number }
 
 type Tab = "staff" | "ledger" | "wages" | "pay" | "report";
 const abs = (n: number) => rs(Math.abs(n));
@@ -287,6 +287,7 @@ function PayView({ month, setMonth, onDone }: { month: string; setMonth: (m: str
   const rows = payroll?.month === month ? payroll.data : null;
   const [days, setDays] = useState<Record<string, string>>({});
   const [mode, setMode] = useState<Record<string, string>>({});
+  const [takeOff, setTakeOff] = useState<Record<string, string>>({}); // advance to take off: blank = all of it
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const mlabel = month ? monthLabel(month) : "";
@@ -303,12 +304,15 @@ function PayView({ month, setMonth, onDone }: { month: string; setMonth: (m: str
   const calc = (r: PayRow) => {
     const d = Number(days[r.id] ?? 30);
     const earned = earnedForDays(r.monthlySalaryInr, Number.isFinite(d) ? d : 0);
-    return { earned, ...payrollNet(earned, r.carriedInr) };
+    return { earned, ...payrollSettle(earned, r.carriedInr, r.cutsInr, cutOf(r)) };
   };
+  const cutOf = (r: PayRow) => { const t = (takeOff[r.id] ?? "").trim(); return t === "" ? null : Number(t); };
+  const blank = (r: PayRow) => (days[r.id] ?? "30").trim() === "" || !Number.isFinite(Number(days[r.id] ?? 30));
+  const badCut = (r: PayRow) => { const c = cutOf(r); return c != null && (!Number.isFinite(c) || c < 0); };
   const post = async (r: PayRow) => {
     setBusy(r.id);
     try {
-      const result = await api<{ done: unknown[]; skipped: { reason: string }[] }>("/api/employees/payroll", { method: "POST", json: { month, rows: [{ employeeId: r.id, days: Number(days[r.id] ?? 30), mode: mode[r.id] || "CASH" }] } });
+      const result = await api<{ done: unknown[]; skipped: { reason: string }[] }>("/api/employees/payroll", { method: "POST", json: { month, rows: [{ employeeId: r.id, days: Number(days[r.id] ?? 30), mode: mode[r.id] || "CASH", advanceCutInr: cutOf(r) ?? undefined }] } });
       if (!result.done.length) throw new Error(result.skipped[0]?.reason ?? "Salary was not posted.");
       onDone(`${r.name}: ${mlabel} salary posted ✓`);
       await load();
@@ -339,29 +343,38 @@ function PayView({ month, setMonth, onDone }: { month: string; setMonth: (m: str
         <h2 style={{ margin: 0 }}>🗓️ Month-end salary — {mlabel}</h2>
         <button className="bd-btn" onClick={() => shift(1)}>▶</button>
       </div>
-      <div className="bd-m small">Type days present. Earned = monthly salary × days ÷ 30. Balance includes earlier balances, recorded advances, payments, deductions and extras through the selected month. If the advance is bigger than the month&apos;s earning, the rest carries to next month.</div>
+      <div className="bd-m small">Type days present. Earned = monthly salary × days ÷ 30. Balance includes earlier balances, recorded advances, payments, deductions and extras through the selected month. The advance comes off in full unless you type a smaller amount in “Take off advance”; what is not taken off stays as an advance for next month. Fines and absent-day deductions already entered this month come off first.</div>
       {err && <div className="bd-err">{err}</div>}
       <div className="bd-tablewrap">
         <table className="bd-table">
-          <thead><tr><th>Person</th><th className="num">Salary</th><th>Days</th><th className="num">Earned</th><th className="num">Advances this month</th><th className="num">Payments this month</th><th className="num">Balance left to pay</th><th>Paid by</th><th /></tr></thead>
+          <thead><tr><th>Person</th><th className="num">Salary</th><th>Days</th><th className="num">Earned</th><th className="num">Advance with him</th><th className="num">Take off advance</th><th className="num">Advances this month</th><th className="num">Payments this month</th><th className="num">Balance left to pay</th><th>Paid by</th><th /></tr></thead>
           <tbody>
             {(rows ?? []).filter((r) => r.payType !== "DAILY").map((r) => {
-              const c = r.posted ? { earned: r.salary.salaryInr, ...payrollNet(0, r.salary.closingInr) } : calc(r);
+              const c = r.posted ? { earned: r.salary.salaryInr, ...payrollSettle(0, r.salary.closingInr) } : calc(r);
               return (
                 <tr key={r.id}>
                   <td><b>{r.name}</b><div className="bd-m tiny">{r.role}</div></td>
                   <td className="num">{rs(r.monthlySalaryInr)}</td>
-                  <td><input className="bd-n" style={{ width: 64 }} inputMode="numeric" disabled={r.posted} value={days[r.id] ?? "30"} onChange={(e) => setDays({ ...days, [r.id]: e.target.value })} aria-label={`Days present for ${r.name}`} /></td>
+                  <td><input className="bd-n" style={{ width: 64 }} inputMode="decimal" disabled={r.posted} value={days[r.id] ?? "30"} onChange={(e) => setDays({ ...days, [r.id]: e.target.value })} aria-label={`Days present for ${r.name}`} /></td>
                   <td className="num">{rs(c.earned)}</td>
+                  <td className="num">{r.posted ? "—" : r.advanceInr > 0 ? rs(r.advanceInr) : "—"}{!r.posted && r.cutsInr > 0 && <div className="bd-m tiny">deductions {rs(r.cutsInr)}</div>}</td>
+                  <td className="num">
+                    {r.posted || r.advanceInr <= 0 ? "—" : (
+                      <>
+                        <input className="bd-n" style={{ width: 84 }} inputMode="decimal" value={takeOff[r.id] ?? ""} placeholder={String(payrollSettle(c.earned, r.carriedInr, r.cutsInr).advanceRecovered)} onChange={(e) => setTakeOff({ ...takeOff, [r.id]: e.target.value })} aria-label={`Advance to take off for ${r.name}`} />
+                        <div className="bd-m tiny">blank = all</div>
+                      </>
+                    )}
+                  </td>
                   <td className="num">{rs(r.salary.advancesInr)}</td>
                   <td className="num">{rs(r.salary.paidInr)}</td>
-                  <td className="num"><b>{rs(c.net)}</b>{c.carryForward < 0 && <div className="bd-m tiny">advance left {abs(c.carryForward)}</div>}</td>
+                  <td className="num"><b>{rs(c.net)}</b>{c.carryForward < 0 && <div className="bd-m tiny">advance left {abs(c.carryForward)}</div>}{!r.posted && c.carryForward === 0 && c.advanceLeft > 0 && <div className="bd-m tiny">advance left {rs(c.advanceLeft)}</div>}</td>
                   <td>
                     <select value={mode[r.id] ?? "CASH"} disabled={r.posted} onChange={(e) => setMode({ ...mode, [r.id]: e.target.value })} aria-label="Paid by">
                       <option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK">Bank</option>
                     </select>
                   </td>
-                  <td>{r.posted ? <span className="bd-chip g">Posted ✓</span> : <button className="bd-btn primary" disabled={busy === r.id} onClick={() => post(r)}>{busy === r.id ? "…" : "Post and pay ▸"}</button>}</td>
+                  <td>{r.posted ? <span className="bd-chip g">Posted ✓</span> : <button className="bd-btn primary" disabled={busy === r.id || blank(r) || badCut(r)} onClick={() => post(r)}>{busy === r.id ? "…" : "Post and pay ▸"}</button>}</td>
                 </tr>
               );
             })}
@@ -482,6 +495,9 @@ function EntryModal({ emps, init, onClose, onSaved }: { emps: Emp[]; init: { emp
         {Object.entries(ENTRY_TYPES).map(([k, v]) => <button key={k} type="button" className={`bd-chip${type === k ? " on" : ""}`} style={{ cursor: "pointer" }} onClick={() => setType(k)}>{v.label}</button>)}
       </div>
       <div className="bd-m small">{def?.help}</div>
+      {type === "PAY" && Number(amt) > Math.max(0, emps.find((x) => x.id === emp)?.balanceInr ?? 0) && (
+        <div className="bd-m small" style={{ color: "#b45309" }}>He is owed {rs(Math.max(0, emps.find((x) => x.id === emp)?.balanceInr ?? 0))}. The extra {rs(Number(amt) - Math.max(0, emps.find((x) => x.id === emp)?.balanceInr ?? 0))} will show as an advance. Use “Advance given” if that is what it is.</div>
+      )}
       <label>Amount (₹)<input inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} autoFocus style={{ fontSize: 22, textAlign: "right" }} /></label>
       {def?.moves && <label>Paid by<select value={mode} onChange={(e) => setMode(e.target.value)}><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK">Bank</option></select></label>}
       <label>Date (blank = today)<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>

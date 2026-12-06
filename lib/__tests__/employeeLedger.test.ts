@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceOf, earnedForDays, ledgerCsv, payrollNet, recentMonths, validateEntry, validateReason, withRunning } from "../employeeLedger";
+import { balanceOf, earnedForDays, ledgerCsv, payrollNet, payrollSettle, recentMonths, validateEntry, validateReason, withRunning } from "../employeeLedger";
 
 describe("employee ledger rules", () => {
   it("balance = earned − paid; negative is an advance", () => {
@@ -42,5 +42,25 @@ describe("employee ledger rules", () => {
   it("csv escapes commas and quotes", () => {
     const c = ledgerCsv("Ram", "2026-10", 0, [{ date: "2026-10-05", type: "ADV", mode: "CASH", note: 'Diwali, "advance"', creditInr: 0, debitInr: 2000, balanceInr: -2000 }]);
     expect(c).toContain('"Diwali, ""advance"""');
+  });
+  it("half days count: 15½ days is half a day more than 15", () => {
+    expect(earnedForDays(15000, 15.5)).toBe(7750);
+    expect(earnedForDays(15000, NaN)).toBe(0);
+  });
+  it("take off only part of the advance: the rest stays with him", () => {
+    expect(payrollSettle(15000, -10000, 0, 2000)).toMatchObject({ net: 13000, advanceRecovered: 2000, advanceLeft: 8000, carryForward: -8000 });
+    expect(payrollSettle(15000, -10000, 0, 0)).toMatchObject({ net: 15000, advanceRecovered: 0, advanceLeft: 10000, carryForward: -10000 });
+  });
+  it("take-off can never be more than the advance or the salary", () => {
+    expect(payrollSettle(15000, -4000, 0, 9000)).toMatchObject({ net: 11000, advanceRecovered: 4000, advanceLeft: 0 });
+    expect(payrollSettle(5000, -8000, 0, 7000)).toMatchObject({ net: 0, advanceRecovered: 5000, carryForward: -3000 });
+    expect(payrollSettle(15000, -4000, 0, -50).advanceRecovered).toBe(0);
+  });
+  it("this month's fines come off first and are not called an advance", () => {
+    expect(payrollSettle(15000, -200, 200)).toMatchObject({ net: 14800, advanceRecovered: 0, deducted: 200, advanceLeft: 0 });
+    // advance 7000, fine 500, 12000 earned: pays 4500, all taken off
+    expect(payrollSettle(12000, -7500, 500)).toMatchObject({ net: 4500, advanceRecovered: 7000, deducted: 500, carryForward: 0 });
+    // a balance owed from before is paid with the salary
+    expect(payrollSettle(15000, 2000)).toMatchObject({ net: 17000, advanceRecovered: 0 });
   });
 });

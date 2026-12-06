@@ -11,7 +11,10 @@ vi.mock("@/lib/db", () => {
       findMany: async () => db.emps.filter((e) => e.active).map((e) => ({ ...e, entries: db.entries.filter((x) => x.employeeId === e.id && !x.voidedAt) })),
       findUnique: async ({ where }: Row) => db.emps.find((e) => e.id === where.id) ?? null,
     },
-    employeeEntry: { create: async ({ data }: Row) => { const r = { id: `n${db.entries.length + 1}`, voidedAt: null, ...data }; db.entries.push(r); return r; } },
+    employeeEntry: {
+      create: async ({ data }: Row) => { const r = { id: `n${db.entries.length + 1}`, voidedAt: null, ...data }; db.entries.push(r); return r; },
+      findFirst: async ({ where }: Row) => db.entries.find((x) => x.employeeId === where.employeeId && x.month === where.month && x.type === where.type && !x.voidedAt) ?? null,
+    },
     employeeEvent: { create: async ({ data }: Row) => { db.events.push(data); return data; } },
   };
   return { prisma: { ...api, $transaction: async (fn: (t: unknown) => unknown) => fn(api) }, safeDbCall: async (fn: () => Promise<unknown>) => ({ ok: true, data: await fn() }) };
@@ -76,5 +79,33 @@ describe("employee routes", () => {
     const r = await (await payrollPost(nextReq("http://x/p", { month: "2026-10", rows: [{ employeeId: "e1", days: 30 }] }))).json();
     expect(r.done[0]).toMatchObject({ paidInr: 0, carryForwardInr: -5000 });
     expect(db.entries.some((x) => x.type === "PAY")).toBe(false);
+  });
+  it("takes off only part of the advance when asked, and the rest stays an advance", async () => {
+    await addEntry(nextReq("http://x/e", { type: "ADV", amountInr: 10000, date: "2026-10-05" }), { params: { id: "e1" } });
+    const preview = (await (await payrollGet(nextReq("http://x/p?month=2026-10"))).json()).data[0];
+    expect(preview).toMatchObject({ advanceInr: 10000, cutsInr: 0 });
+    const r = await (await payrollPost(nextReq("http://x/p", { month: "2026-10", rows: [{ employeeId: "e1", days: 30, advanceCutInr: 2000 }] }))).json();
+    expect(r.done[0]).toMatchObject({ earnedInr: 15000, paidInr: 13000, advanceRecoveredInr: 2000, advanceLeftInr: 8000, carryForwardInr: -8000 });
+    expect(db.entries.reduce((a, x) => a + x.creditInr - x.debitInr, 0)).toBe(-8000);
+    expect(db.entries.find((x) => x.type === "PAY")?.note).toMatch(/2,000 advance.*8,000 advance still with him/);
+  });
+  it("a fine is a deduction, not an advance", async () => {
+    await addEntry(nextReq("http://x/e", { type: "CUT", amountInr: 200, date: "2026-10-05" }), { params: { id: "e1" } });
+    const r = await (await payrollPost(nextReq("http://x/p", { month: "2026-10", rows: [{ employeeId: "e1", days: 30 }] }))).json();
+    expect(r.done[0]).toMatchObject({ paidInr: 14800, advanceRecoveredInr: 0, deductedInr: 200, advanceLeftInr: 0 });
+    expect(db.entries.find((x) => x.type === "PAY")?.note).not.toMatch(/advance/);
+  });
+  it("the same person listed twice is posted once; a negative take-off is refused", async () => {
+    const r = await (await payrollPost(nextReq("http://x/p", { month: "2026-10", rows: [{ employeeId: "e1", days: 30 }, { employeeId: "e1", days: 30 }] }))).json();
+    expect(r.done).toHaveLength(1);
+    expect(db.entries.filter((x) => x.type === "EARN")).toHaveLength(1);
+    db.entries = [];
+    const bad = await (await payrollPost(nextReq("http://x/p", { month: "2026-10", rows: [{ employeeId: "e1", days: 30, advanceCutInr: -5 }] }))).json();
+    expect(bad.done).toHaveLength(0);
+    expect(bad.skipped[0].reason).toMatch(/0 or more/);
+  });
+  it("half days count at month-end", async () => {
+    const r = await (await payrollPost(nextReq("http://x/p", { month: "2026-10", rows: [{ employeeId: "e1", days: 15.5 }] }))).json();
+    expect(r.done[0].earnedInr).toBe(7750);
   });
 });
