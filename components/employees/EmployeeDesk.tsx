@@ -15,7 +15,8 @@ import { Dropdown, MenuBtn, MenuHead } from "@/components/barrels/Menus";
 import StaffQuick from "@/components/employees/StaffQuick";
 import { printArea } from "@/components/print/PrintButton";
 import { downloadText } from "@/components/barrels/fleet/types";
-import { ENTRY_TYPES, daysText, earnedForDays, ledgerCsv, monthLabel, monthlySalarySummary, payrollSettle, TYPE_LABEL, wageAmount, type EntryType, type PayType } from "@/lib/employeeLedger";
+import { filterStaff } from "@/lib/staffRules";
+import { ENTRY_GROUPS, ENTRY_ICON, ENTRY_TYPES, daysText, earnedForDays, ledgerCsv, monthLabel, monthlySalarySummary, payrollSettle, TYPE_LABEL, wageAmount, type EntryType, type PayType } from "@/lib/employeeLedger";
 
 interface Emp {
   id: string; name: string; role: string; phone: string | null; monthlySalaryInr: number; joinDate: string; active: boolean;
@@ -38,6 +39,40 @@ const dmy = (d: string) => d.split("-").reverse().join("-");
 const monthPay = (e: { payType: PayType; monthlySalaryInr: number; dailyWageInr: number | null }) => (e.payType === "DAILY" ? (e.dailyWageInr ?? 0) * 26 : e.monthlySalaryInr);
 /** "₹15,000 a month" or "₹600 a day" */
 const payText = (e: { payType: PayType; monthlySalaryInr: number; dailyWageInr: number | null }) => (e.payType === "DAILY" ? `${rs(e.dailyWageInr ?? 0)} a day` : `${rs(e.monthlySalaryInr)} a month`);
+const signed = (n: number) => `${n < 0 ? "−" : ""}${balText(n)}`;
+/** One line of a statement: what it is on the left, the amount on the right. */
+/** True on a phone-sized screen: the ledger table then keeps four columns so it fits without sideways scrolling. */
+function useNarrow() {
+  const [n, setN] = useState(false);
+  useEffect(() => {
+    const m = window.matchMedia("(max-width: 640px)");
+    const f = () => setN(m.matches);
+    f();
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return n;
+}
+const dm = (d: string) => d.split("-").slice(1).reverse().join("-");
+
+/** "＋ New entry": every kind of entry, by category. */
+function EntryMenu({ onPick, label = "＋ Entry ▾", className = "bd-btn primary", off }: { onPick: (type: string) => void; label?: string; className?: string; off?: boolean }) {
+  if (off) return <button className={className} disabled>{label}</button>;
+  return (
+    <Dropdown label={label} className={className} width={300}>
+      {(close) => ENTRY_GROUPS.map((g) => (
+        <div key={g.title}>
+          <MenuHead>{g.title}</MenuHead>
+          {g.types.map((t) => <MenuBtn key={t} onClick={() => { close(); onPick(t); }}>{ENTRY_ICON[t]} {ENTRY_TYPES[t].label}</MenuBtn>)}
+        </div>
+      ))}
+    </Dropdown>
+  );
+}
+
+function Line({ k, v, cls, strong }: { k: React.ReactNode; v: React.ReactNode; cls?: string; strong?: boolean }) {
+  return <div className={`emp-line${strong ? " strong" : ""}${cls ? ` ${cls}` : ""}`}><span>{k}</span><b>{v}</b></div>;
+}
 
 export default function EmployeeDesk() {
   const [tab, setTab] = useState<Tab>("staff");
@@ -53,6 +88,8 @@ export default function EmployeeDesk() {
   const [adding, setAdding] = useState<{ emp: string; type?: string } | null>(null);
   const [newEmp, setNewEmp] = useState(false);
   const [editEmp, setEditEmp] = useState<Emp | null>(null);
+  const [find, setFind] = useState("");
+  const [show, setShow] = useState<"all" | "adv" | "owe">("all");
 
   const loadList = useCallback(async () => {
     try {
@@ -73,8 +110,9 @@ export default function EmployeeDesk() {
   const adv = -active.filter((e) => e.balanceInr < 0).reduce((a, e) => a + e.balanceInr, 0);
   const cost = active.reduce((a, e) => a + e.earnedThisMonthInr, 0);
   const forbidden = err?.includes("owner only");
+  const shown = useMemo(() => filterStaff(emps ?? [], find).filter((x) => (show === "adv" ? x.balanceInr < 0 : show === "owe" ? x.balanceInr > 0 : true)), [emps, find, show]);
 
-  const tabs: [Tab, string, string, string][] = [["staff", "👥", "Staff", "ಸಿಬ್ಬಂದಿ"], ["ledger", "📒", "Ledger", "ಖಾತೆ"], ["wages", "🧑‍🏭", "Daily wages", "ದಿನಗೂಲಿ"], ["pay", "🗓️", "Month-end salary", "ಸಂಬಳ"], ["report", "📊", "Report", "ವರದಿ"]];
+  const tabs: [Tab, string, string, string][] = [["staff", "👥", "Staff", "ಸಿಬ್ಬಂದಿ"], ["ledger", "📒", "Ledger", "ಖಾತೆ"], ["wages", "🧑‍🏭", "Daily", "ದಿನಗೂಲಿ"], ["pay", "🗓️", "Month-end", "ಸಂಬಳ"], ["report", "📊", "Report", "ವರದಿ"]];
 
   return (
     <div className="bd-wrap" style={{ maxWidth: 1100 }}>
@@ -87,55 +125,59 @@ export default function EmployeeDesk() {
         <div className="bd-card"><b>The employee ledger is for the owner only.</b><div className="bd-m small">Salaries are private. Sign in as the owner to see it.</div></div>
       ) : (
         <>
-          <div className="bd-steps bd-tabs bd-noprint" role="tablist">
+          <div className="emp-tabs bd-noprint" role="tablist">
             {tabs.map(([id, icon, en, kn]) => (
-              <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{icon} <L en={en} kn={kn} /></button>
+              <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+                <span className="ic">{icon}</span><span className="en">{en}</span><span className="kn">{kn}</span>
+              </button>
             ))}
           </div>
           {err && <div className="bd-err">{err}</div>}
           {ok && <div className="bd-ok">{ok}</div>}
 
-          <div className="bd-kpis bd-noprint">
-            <div className="bd-kpi"><div className="l">Staff</div><div className="v">{active.length}</div></div>
-            <div className="bd-kpi"><div className="l">Earned this month</div><div className="v">{rs(cost)}</div></div>
-            <div className="bd-kpi o"><div className="l">We owe staff</div><div className="v">{rs(owe)}</div></div>
-            <div className="bd-kpi g"><div className="l">Staff owe us (advances)</div><div className="v">{rs(adv)}</div></div>
-          </div>
+          {tab === "staff" && (
+            <div className="bd-card emp-sum bd-noprint">
+              <div><div className="l">Staff</div><div className="v">{active.length}</div></div>
+              <div><div className="l">Earned this month</div><div className="v">{rs(cost)}</div></div>
+              <div className="o"><div className="l">We owe staff</div><div className="v">{rs(owe)}</div></div>
+              <div className="g"><div className="l">Advances with staff</div><div className="v">{rs(adv)}</div></div>
+            </div>
+          )}
 
           {emps === null && <div className="bd-m">Loading…</div>}
 
-          {emps && (tab === "staff" || tab === "ledger") && <StaffQuick people={emps} onSaved={(t) => { loadList(); flash(t); }} />}
-
           {tab === "staff" && emps && (
             <>
+              <StaffQuick people={emps} onSaved={(t) => { loadList(); flash(t); }} />
               <div className="bd-row bd-gap">
-                <div className="bd-m">Tap a card to open that person&apos;s ledger.</div>
+                <h3 style={{ margin: 0 }}>People</h3>
                 <button className="bd-btn primary" style={{ marginLeft: "auto" }} onClick={() => setNewEmp(true)}>＋ New employee</button>
               </div>
               {emps.length === 0 && <div className="bd-card bd-m">No employees yet. Add the first one.</div>}
+              {emps.length > 3 && <input className="emp-find" value={find} onChange={(e) => setFind(e.target.value)} placeholder="🔍 Find: name, work or phone" aria-label="Find an employee" />}
+              <div className="bd-row emp-filter">
+                {([["all", `All (${emps.length})`], ["adv", `Advance with him (${emps.filter((x) => x.balanceInr < 0).length})`], ["owe", `We owe (${emps.filter((x) => x.balanceInr > 0).length})`]] as ["all" | "adv" | "owe", string][]).map(([k, t]) => (
+                  <button key={k} type="button" className={`bd-chip${show === k ? " on" : ""}`} onClick={() => setShow(k)}>{t}</button>
+                ))}
+              </div>
+              {shown.length === 0 && emps.length > 0 && <div className="bd-card bd-m">No one matches.</div>}
               <div className="bd-lots">
-                {emps.map((e) => (
+                {shown.map((e) => (
                   <div key={e.id} className="bd-card" style={{ opacity: e.active ? 1 : 0.55 }}>
-                    <div className="bd-row bd-gap">
-                      <b style={{ fontSize: 17 }}>{e.name}</b>
-                      <span className="bd-m small">{e.role}</span>
-                      {e.payType === "DAILY" && <span className="bd-chip">Daily wage</span>}
-                      {!e.active && <span className="bd-chip">Left</span>}
-                      <span className={`bd-chip ${balCls(e.balanceInr)}`} style={{ marginLeft: "auto" }}>{balLabel(e.balanceInr)}</span>
+                    <div className="emp-card-top">
+                      <div>
+                        <button type="button" className="emp-name" onClick={() => { setWho(e.id); setTab("ledger"); }}>{e.name}</button>
+                        <div className="bd-m small">{e.role} · {payText(e)}{e.payType === "DAILY" ? ` · ${daysText(e.wageDaysThisMonth || 0)} this month` : ""}{!e.active ? " · left" : ""}</div>
+                      </div>
+                      <div className={`emp-bal ${balCls(e.balanceInr)}`}><div className="v">{balText(e.balanceInr)}</div><div className="l">{balLabel(e.balanceInr)}</div></div>
                     </div>
-                    <div className="bd-kpis">
-                      {e.payType === "DAILY" ? (
-                        <div className="bd-kpi"><div className="l">Daily wage · {daysText(e.wageDaysThisMonth || 0).replace(/^0 days?$/, "0 days")} this month</div><div className="v">{rs(e.dailyWageInr ?? 0)}</div></div>
-                      ) : (
-                        <div className="bd-kpi"><div className="l">Monthly salary</div><div className="v">{rs(e.monthlySalaryInr)}</div></div>
-                      )}
-                      <div className={`bd-kpi ${balCls(e.balanceInr)}`}><div className="l">{balLabel(e.balanceInr)}</div><div className="v">{balText(e.balanceInr)}</div></div>
-                    </div>
-                    <div className="bd-m small">{e.last ? `Last: ${dmy(e.last.date)} · ${TYPE_LABEL[e.last.type as EntryType] ?? e.last.type} ${rs(e.last.amountInr)}` : "No entries yet"}</div>
-                    <div className="bd-row">
-                      <button className="bd-btn" onClick={() => { setWho(e.id); setTab("ledger"); }}>📒 Open ledger</button>
-                      <button className="bd-btn primary" disabled={!e.active} onClick={() => { setWho(e.id); setAdding({ emp: e.id }); }}>＋ Entry</button>
-                      <button className="bd-btn" onClick={() => setEditEmp(e)} aria-label={`Edit ${e.name}`}>✎</button>
+                    <div className="bd-m small" style={{ marginTop: 6 }}>{e.last ? `Last: ${dmy(e.last.date)} · ${TYPE_LABEL[e.last.type as EntryType] ?? e.last.type} ${rs(e.last.amountInr)}` : "No entries yet"}</div>
+                    <div className="emp-actions">
+                      <button className="bd-btn" onClick={() => { setWho(e.id); setTab("ledger"); }}>📒 Ledger</button>
+                      <button className="bd-btn" disabled={!e.active} onClick={() => { setWho(e.id); setAdding({ emp: e.id, type: "ADV" }); }}>💸 Advance</button>
+                      <button className="bd-btn" disabled={!e.active} onClick={() => { setWho(e.id); setAdding({ emp: e.id, type: "PAY" }); }}>💵 Paid</button>
+                      <EntryMenu label="＋ ▾" off={!e.active} onPick={(type) => { setWho(e.id); setAdding({ emp: e.id, type }); }} className="bd-btn sq" />
+                      <button className="bd-btn sq" onClick={() => setEditEmp(e)} aria-label={`Edit ${e.name}`}>✎</button>
                     </div>
                   </div>
                 ))}
@@ -144,7 +186,7 @@ export default function EmployeeDesk() {
           )}
 
           {tab === "ledger" && emps && (
-            <LedgerView key={ledgerVersion} emps={emps} who={who ?? emps[0]?.id ?? null} setWho={setWho} month={month} setMonth={setMonth} onAdd={(emp, type) => setAdding({ emp, type })} onChanged={() => loadList()} flash={flash} />
+            <LedgerView key={ledgerVersion} emps={emps} who={who ?? emps[0]?.id ?? null} setWho={setWho} month={month} setMonth={setMonth} onAdd={(emp, type) => setAdding({ emp, type })} onEdit={setEditEmp} onChanged={() => loadList()} flash={flash} />
           )}
           {tab === "wages" && emps && <WagesView onDone={(t) => { loadList(); flash(t); }} onNew={() => setNewEmp(true)} />}
           {tab === "pay" && emps && <PayView month={month ?? ""} setMonth={setMonth} onDone={(t) => { loadList(); flash(t); }} />}
@@ -162,10 +204,11 @@ export default function EmployeeDesk() {
 }
 
 // ---------------------------------------------------------------------------
-function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onChanged, flash }: {
+function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onEdit, onChanged, flash }: {
   emps: Emp[]; who: string | null; setWho: (id: string) => void; month: string | null; setMonth: (m: string) => void;
-  onAdd: (emp: string, type?: string) => void; onChanged: () => void; flash: (t: string) => void;
+  onAdd: (emp: string, type?: string) => void; onEdit: (e: Emp) => void; onChanged: () => void; flash: (t: string) => void;
 }) {
+  const narrow = useNarrow();
   const [d, setD] = useState<LedgerData | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [fix, setFix] = useState<{ row: Row; mode: "edit" | "delete" } | null>(null);
@@ -187,67 +230,99 @@ function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onChanged, flas
     : null;
   const refresh = () => { load(); onChanged(); };
   return (
-    <div className="bd-card" id="emp-print">
-      <div className="bd-row bd-gap bd-noprint">
-        <Dropdown label={`👷 ${emps.find((x) => x.id === who)?.name ?? "Choose"} ▾`} width={260}>
-          {(close) => emps.map((x) => <MenuBtn key={x.id} onClick={() => { setWho(x.id); close(); }}>{x.name} <span className="bd-m small">· {balText(x.balanceInr)}</span></MenuBtn>)}
-        </Dropdown>
+    <div className="bd-card emp-ledger" id="emp-print">
+      <div className="emp-people bd-noprint" role="tablist" aria-label="Choose employee">
+        {emps.filter((x) => x.active).map((x) => (
+          <button key={x.id} role="tab" aria-selected={x.id === who} className={`emp-pchip${x.id === who ? " on" : ""}`} onClick={() => setWho(x.id)}>
+            <b>{x.name}</b>
+            <span className={x.balanceInr < 0 ? "g" : x.balanceInr > 0 ? "o" : ""}>{x.balanceInr === 0 ? "settled" : `${x.balanceInr < 0 ? "adv " : "owe "}${balText(x.balanceInr)}`}</span>
+          </button>
+        ))}
+        {emps.some((x) => !x.active) && (
+          <Dropdown label="Left ▾" className="emp-pchip" width={240}>
+            {(close) => emps.filter((x) => !x.active).map((x) => <MenuBtn key={x.id} onClick={() => { setWho(x.id); close(); }}>{x.name} <span className="bd-m small">· {signed(x.balanceInr)}</span></MenuBtn>)}
+          </Dropdown>
+        )}
+      </div>
+      <div className="emp-pick bd-noprint">
         <Dropdown label={`🗓️ ${d ? monthLabel(d.month) : "Month"} ▾`} width={190}>
           {(close) => (d?.months ?? []).map((m) => <MenuBtn key={m} onClick={() => { setMonth(m); close(); }}>{monthLabel(m)}</MenuBtn>)}
         </Dropdown>
-        <button className="bd-btn primary" style={{ marginLeft: "auto" }} onClick={() => onAdd(who)}>＋ New entry</button>
         <ShareButton area="#emp-print" className="bd-btn" title={`Ledger ${e?.name ?? ""} ${d ? monthLabel(d.month) : ""}`.trim()} url={false} />
-        <Dropdown label="🖨️ Print ▾" className="bd-btn" width={250}>
+        <Dropdown label="⋯ More ▾" className="bd-btn" width={250}>
           {(close) => (
             <>
-              <MenuHead>THIS PERSON</MenuHead>
+              <MenuHead>PRINT</MenuHead>
               <MenuBtn onClick={() => { close(); printArea("#emp-print"); }}>📄 Ledger statement (A4)</MenuBtn>
               <MenuHead>EXPORT</MenuHead>
               <MenuBtn off={!d} onClick={() => { close(); if (d && e) downloadText(`ledger-${e.name}-${d.month}.csv`, "﻿" + ledgerCsv(e.name, d.month, d.openingInr, d.rows)); }}>📊 Excel file (CSV)</MenuBtn>
+              <MenuHead>THIS PERSON</MenuHead>
+              <MenuBtn off={!e} onClick={() => { close(); const x = emps.find((y) => y.id === who); if (x) onEdit(x); }}>✎ Edit details</MenuBtn>
+              <MenuBtn onClick={() => { close(); setShowHist(true); }}>🕘 Show history</MenuBtn>
             </>
           )}
         </Dropdown>
       </div>
+      <div className="emp-quick bd-noprint">
+        <button className="bd-btn primary" onClick={() => onAdd(who, "ADV")}>💸 Advance</button>
+        <button className="bd-btn primary" onClick={() => onAdd(who, "PAY")}>💵 Paid</button>
+        <button className="bd-btn primary" onClick={() => onAdd(who, "CUT")}>➖ Deduct</button>
+        <EntryMenu label="＋ Other ▾" className="bd-btn" onPick={(type) => onAdd(who, type)} />
+      </div>
       {err && <div className="bd-err">{err}</div>}
       {e && d && (
         <>
-          <h2 style={{ margin: "4px 0" }}>{e.name} <span className="bd-m small">· {e.role} · {payText(e)} · joined {dmy(e.joinDate)}</span></h2>
-          <div className="bd-m small">Statement for {monthLabel(d.month)}</div>
-          <div className="bd-kpis">
-            <div className="bd-kpi"><div className="l">Opening balance</div><div className="v">{d.openingInr < 0 ? "−" : ""}{balText(d.openingInr)}</div></div>
-            <div className="bd-kpi g"><div className="l">Earned (credit)</div><div className="v">{rs(d.creditInr)}</div></div>
-            <div className="bd-kpi r"><div className="l">Paid / deducted (debit)</div><div className="v">{rs(d.debitInr)}</div></div>
-            <div className={`bd-kpi ${balCls(d.closingInr)}`}><div className="l">Closing · {balLabel(d.closingInr)}</div><div className="v">{balText(d.closingInr)}</div></div>
+          <h2 style={{ margin: "4px 0 0" }}>{e.name}</h2>
+          <div className="bd-m small">{e.role} · {payText(e)} · joined {dmy(e.joinDate)} · statement for {monthLabel(d.month)}</div>
+
+          <h3 className="emp-h">1 · Balance for the month</h3>
+          <div className="emp-box">
+            <Line k="Opening balance" v={signed(d.openingInr)} />
+            <Line k="＋ Earned" v={rs(d.creditInr)} cls="g" />
+            <Line k="− Paid / deducted" v={rs(d.debitInr)} cls="r" />
+            <Line k={<>＝ Closing · {balLabel(d.closingInr)}</>} v={balText(d.closingInr)} cls={balCls(d.closingInr)} strong />
           </div>
+          <div className="bd-m small">Balance = earned − paid − deducted. “We owe”: the shop owes the person. “Advance with him”: the person holds money not yet earned.</div>
+
           {salary && (
             <>
-              <h3>Monthly salary balance</h3>
-              <div className="bd-kpis">
-                <div className="bd-kpi"><div className="l">{salary.posted ? "Salary posted" : "Expected salary"}</div><div className="v">{rs(salary.salaryInr)}</div></div>
-                <div className="bd-kpi"><div className="l">Advances taken this month</div><div className="v">{rs(salary.advancesInr)}</div></div>
-                <div className="bd-kpi"><div className="l">Payments this month</div><div className="v">{rs(salary.paidInr)}</div></div>
-                <div className="bd-kpi"><div className="l">Deductions this month</div><div className="v">{rs(salary.deductionsInr)}</div></div>
-                <div className={`bd-kpi ${balCls(salary.closingInr)}`}>
-                  <div className="l">{salary.closingInr < 0 ? "Advance to carry forward" : "Balance left to pay"}</div>
-                  <div className="v">{balText(salary.closingInr)}</div>
-                </div>
+              <h3 className="emp-h">2 · This month&apos;s salary</h3>
+              <div className="emp-box">
+                <Line k={salary.posted ? "Salary posted" : "Expected salary (not posted yet)"} v={rs(salary.salaryInr)} />
+                <Line k="Advances given this month" v={rs(salary.advancesInr)} />
+                <Line k="Payments this month" v={rs(salary.paidInr)} />
+                <Line k="Deductions this month" v={rs(salary.deductionsInr)} />
+                {!salary.posted && <Line k={<>After the salary is posted · {balLabel(salary.closingInr)}</>} v={balText(salary.closingInr)} cls={balCls(salary.closingInr)} strong />}
               </div>
-              <p className="bd-m small">Includes the opening balance and any bonus or extra wages. {salary.posted ? "" : "Estimate uses the current monthly rate until earned salary is posted."}</p>
+              {!salary.posted && <div className="bd-m small">Month-end salary posts the earned salary and takes the advance off. The last line shows where the balance will land then.</div>}
             </>
           )}
+
+          <h3 className="emp-h">{salary ? "3" : "2"} · Entries <span className="bd-m small">({d.rows.length})</span></h3>
           <div className="bd-tablewrap">
-            <table className="bd-table">
-              <thead><tr><th>Date</th><th>Entry</th><th>Note</th><th className="num">Credit · earned</th><th className="num">Debit · paid</th><th className="num">Balance</th><th className="bd-noprint" /></tr></thead>
+            <table className="bd-table emp-tbl">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Entry{narrow ? " / note" : ""}</th>{!narrow && <th>Note</th>}
+                  {narrow ? <th className="num">Amount</th> : <><th className="num">Credit · earned</th><th className="num">Debit · paid</th></>}
+                  <th className="num">Balance</th><th className="bd-noprint" />
+                </tr>
+              </thead>
               <tbody>
-                {d.rows.length === 0 && <tr><td colSpan={7} className="bd-m">No entries in this month.</td></tr>}
+                {d.rows.length === 0 && <tr><td colSpan={narrow ? 5 : 7} className="bd-m">No entries in this month.</td></tr>}
                 {d.rows.map((r) => (
                   <tr key={r.id}>
-                    <td>{dmy(r.date)}<div className="bd-m tiny">{r.enteredBy}</div></td>
-                    <td><span className="bd-chip">{TYPE_LABEL[r.type] ?? r.type}</span>{r.mode && <div className="bd-m tiny">by {r.mode.toLowerCase()}</div>}</td>
-                    <td>{r.note}{r.editNote && <div className="bd-m tiny">✎ {r.editNote}</div>}</td>
-                    <td className="num">{r.creditInr ? rs(r.creditInr) : ""}</td>
-                    <td className="num">{r.debitInr ? rs(r.debitInr) : ""}</td>
-                    <td className="num"><b>{r.balanceInr < 0 ? "−" : ""}{balText(r.balanceInr)}</b></td>
+                    <td className="nw">{narrow ? dm(r.date) : dmy(r.date)}</td>
+                    <td>
+                      <span className={`bd-chip ${r.creditInr ? "g" : "r"}`}>{TYPE_LABEL[r.type] ?? r.type}</span>
+                      {narrow && r.note && <div className="bd-m tiny">{r.note}{r.editNote ? ` ✎ ${r.editNote}` : ""}</div>}
+                      <div className="bd-m tiny">{[r.mode ? `by ${r.mode.toLowerCase()}` : "", r.enteredBy ?? ""].filter(Boolean).join(" · ")}</div>
+                    </td>
+                    {!narrow && <td>{r.note}{r.editNote && <div className="bd-m tiny">✎ {r.editNote}</div>}</td>}
+                    {narrow
+                      ? <td className={`num ${r.creditInr ? "pos" : "neg"}`}>{r.creditInr ? "＋" : "−"}{rs(r.creditInr || r.debitInr)}</td>
+                      : <><td className="num pos">{r.creditInr ? rs(r.creditInr) : ""}</td><td className="num neg">{r.debitInr ? rs(r.debitInr) : ""}</td></>}
+                    <td className="num"><b>{signed(r.balanceInr)}</b></td>
                     <td className="bd-noprint">
                       <Dropdown label="⋯" className="bd-dots" width={200}>
                         {(close) => (
@@ -263,7 +338,7 @@ function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onChanged, flas
               </tbody>
             </table>
           </div>
-          <div className="bd-m small">Balance = earned − paid − deducted. Positive: the shop owes the person. Negative: the person holds an advance. Changes need a reason and stay in the history.</div>
+
           <div className="bd-row bd-noprint">
             <button className="bd-btn" onClick={() => setShowHist((v) => !v)}>🕘 {showHist ? "Hide" : "Show"} history</button>
           </div>
@@ -336,80 +411,86 @@ function PayView({ month, setMonth, onDone }: { month: string; setMonth: (m: str
   };
   const [y, m] = month ? month.split("-").map(Number) : [0, 0];
   const shift = (n: number) => { const dt = new Date(Date.UTC(y, m - 1 + n, 1)); setDays({}); setMonth(`${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`); };
+  const monthly = (rows ?? []).filter((r) => r.payType !== "DAILY");
+  const daily = (rows ?? []).filter((r) => r.payType === "DAILY");
+  const modeSel = (r: PayRow) => (
+    <select value={mode[r.id] ?? "CASH"} onChange={(e) => setMode({ ...mode, [r.id]: e.target.value })} aria-label={`Paid by, ${r.name}`}>
+      <option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK">Bank</option>
+    </select>
+  );
   return (
     <div className="bd-card">
-      <div className="bd-row bd-gap">
-        <button className="bd-btn" onClick={() => shift(-1)}>◀</button>
-        <h2 style={{ margin: 0 }}>🗓️ Month-end salary — {mlabel}</h2>
-        <button className="bd-btn" onClick={() => shift(1)}>▶</button>
+      <div className="emp-month">
+        <button className="bd-btn" onClick={() => shift(-1)} aria-label="Earlier month">◀</button>
+        <h2>🗓️ {mlabel}</h2>
+        <button className="bd-btn" onClick={() => shift(1)} aria-label="Later month">▶</button>
       </div>
-      <div className="bd-m small">Type days present. Earned = monthly salary × days ÷ 30. Balance includes earlier balances, recorded advances, payments, deductions and extras through the selected month. The advance comes off in full unless you type a smaller amount in “Take off advance”; what is not taken off stays as an advance for next month. Fines and absent-day deductions already entered this month come off first.</div>
+      <div className="bd-m small">For each person: type the days present, check the amount, then Post and pay. Salary earned = monthly salary × days ÷ 30. The advance comes off in full unless you type a smaller amount to take off; the rest stays as an advance for next month. Fines already entered this month come off first.</div>
       {err && <div className="bd-err">{err}</div>}
-      <div className="bd-tablewrap">
-        <table className="bd-table">
-          <thead><tr><th>Person</th><th className="num">Salary</th><th>Days</th><th className="num">Earned</th><th className="num">Advance with him</th><th className="num">Take off advance</th><th className="num">Advances this month</th><th className="num">Payments this month</th><th className="num">Balance left to pay</th><th>Paid by</th><th /></tr></thead>
-          <tbody>
-            {(rows ?? []).filter((r) => r.payType !== "DAILY").map((r) => {
-              const c = r.posted ? { earned: r.salary.salaryInr, ...payrollSettle(0, r.salary.closingInr) } : calc(r);
-              return (
-                <tr key={r.id}>
-                  <td><b>{r.name}</b><div className="bd-m tiny">{r.role}</div></td>
-                  <td className="num">{rs(r.monthlySalaryInr)}</td>
-                  <td><input className="bd-n" style={{ width: 64 }} inputMode="decimal" disabled={r.posted} value={days[r.id] ?? "30"} onChange={(e) => setDays({ ...days, [r.id]: e.target.value })} aria-label={`Days present for ${r.name}`} /></td>
-                  <td className="num">{rs(c.earned)}</td>
-                  <td className="num">{r.posted ? "—" : r.advanceInr > 0 ? rs(r.advanceInr) : "—"}{!r.posted && r.cutsInr > 0 && <div className="bd-m tiny">deductions {rs(r.cutsInr)}</div>}</td>
-                  <td className="num">
-                    {r.posted || r.advanceInr <= 0 ? "—" : (
-                      <>
-                        <input className="bd-n" style={{ width: 84 }} inputMode="decimal" value={takeOff[r.id] ?? ""} placeholder={String(payrollSettle(c.earned, r.carriedInr, r.cutsInr).advanceRecovered)} onChange={(e) => setTakeOff({ ...takeOff, [r.id]: e.target.value })} aria-label={`Advance to take off for ${r.name}`} />
-                        <div className="bd-m tiny">blank = all</div>
-                      </>
-                    )}
-                  </td>
-                  <td className="num">{rs(r.salary.advancesInr)}</td>
-                  <td className="num">{rs(r.salary.paidInr)}</td>
-                  <td className="num"><b>{rs(c.net)}</b>{c.carryForward < 0 && <div className="bd-m tiny">advance left {abs(c.carryForward)}</div>}{!r.posted && c.carryForward === 0 && c.advanceLeft > 0 && <div className="bd-m tiny">advance left {rs(c.advanceLeft)}</div>}</td>
-                  <td>
-                    <select value={mode[r.id] ?? "CASH"} disabled={r.posted} onChange={(e) => setMode({ ...mode, [r.id]: e.target.value })} aria-label="Paid by">
-                      <option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK">Bank</option>
-                    </select>
-                  </td>
-                  <td>{r.posted ? <span className="bd-chip g">Posted ✓</span> : <button className="bd-btn primary" disabled={busy === r.id || blank(r) || badCut(r)} onClick={() => post(r)}>{busy === r.id ? "…" : "Post and pay ▸"}</button>}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      {rows === null && <div className="bd-m">Loading…</div>}
+      <div className="emp-pgrid">
+        {monthly.map((r) => {
+          const c = r.posted ? { earned: r.salary.salaryInr, ...payrollSettle(0, r.salary.closingInr) } : calc(r);
+          const left = -c.carryForward;
+          return (
+            <div key={r.id} className="emp-pcard">
+              <div className="emp-card-top">
+                <div><b className="nm">{r.name}</b><div className="bd-m small">{r.role} · {rs(r.monthlySalaryInr)} a month</div></div>
+                {r.posted && <span className="bd-chip g">Posted ✓</span>}
+              </div>
+              {!r.posted && (
+                <div className="emp-pin">
+                  <label>Days present<input inputMode="decimal" value={days[r.id] ?? "30"} onChange={(e) => setDays({ ...days, [r.id]: e.target.value })} aria-label={`Days present for ${r.name}`} /></label>
+                  {r.advanceInr > 0 && (
+                    <label>Take off advance (blank = all)<input inputMode="decimal" value={takeOff[r.id] ?? ""} placeholder={String(payrollSettle(c.earned, r.carriedInr, r.cutsInr).advanceRecovered)} onChange={(e) => setTakeOff({ ...takeOff, [r.id]: e.target.value })} aria-label={`Advance to take off for ${r.name}`} /></label>
+                  )}
+                </div>
+              )}
+              <div className="emp-box">
+                <Line k={r.posted ? "Salary posted" : "Salary earned"} v={rs(c.earned)} />
+                {!r.posted && r.advanceInr > 0 && <Line k="Advance with him" v={rs(r.advanceInr)} />}
+                {!r.posted && r.cutsInr > 0 && <Line k="Deductions this month" v={`−${rs(r.cutsInr)}`} cls="r" />}
+                {r.salary.paidInr > 0 && <Line k="Already paid this month" v={rs(r.salary.paidInr)} />}
+                <Line k={r.posted ? "Balance left to pay" : "To pay now"} v={rs(c.net)} strong cls="o" />
+                {left > 0 && <Line k="Advance left after this" v={rs(left)} cls="g" />}
+              </div>
+              {!r.posted && (
+                <div className="emp-pay">
+                  {modeSel(r)}
+                  <button className="bd-btn primary" disabled={busy === r.id || blank(r) || badCut(r)} onClick={() => post(r)}>{busy === r.id ? "…" : "Post and pay ▸"}</button>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
-      {(rows ?? []).some((r) => r.payType === "DAILY") && (
+      {daily.length > 0 && (
         <>
-          <h3 style={{ margin: "10px 0 4px" }}>🧑‍🏭 Paid by the day</h3>
-          <div className="bd-m small">Their wages go in day by day (Daily wages tab). Here you pay whatever is still owed.</div>
-          <div className="bd-tablewrap">
-            <table className="bd-table">
-              <thead><tr><th>Person</th><th className="num">Daily wage</th><th className="num">Days this month</th><th className="num">Earned this month</th><th className="num">Still owed</th><th>Paid by</th><th /></tr></thead>
-              <tbody>
-                {(rows ?? []).filter((r) => r.payType === "DAILY").map((r) => (
-                  <tr key={r.id}>
-                    <td><b>{r.name}</b><div className="bd-m tiny">{r.role}</div></td>
-                    <td className="num">{rs(r.dailyWageInr ?? 0)}</td>
-                    <td className="num">{r.wageDays}</td>
-                    <td className="num">{rs(r.wageEarnedInr)}</td>
-                    <td className="num"><b>{r.balanceInr > 0 ? rs(r.balanceInr) : "—"}</b>{r.balanceInr < 0 && <div className="bd-m tiny">advance {abs(r.balanceInr)}</div>}</td>
-                    <td>
-                      <select value={mode[r.id] ?? "CASH"} disabled={r.balanceInr <= 0} onChange={(e) => setMode({ ...mode, [r.id]: e.target.value })} aria-label="Paid by">
-                        <option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK">Bank</option>
-                      </select>
-                    </td>
-                    <td>{r.balanceInr > 0 ? <button className="bd-btn primary" disabled={busy === r.id} onClick={() => payOwed(r)}>{busy === r.id ? "…" : `Pay ${rs(r.balanceInr)} ▸`}</button> : <span className="bd-chip g">Nothing owed</span>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <h3 className="emp-h">🧑‍🏭 Paid by the day</h3>
+          <div className="bd-m small">Their wages go in day by day (Daily tab). Here you pay whatever is still owed.</div>
+          <div className="emp-pgrid">
+            {daily.map((r) => (
+              <div key={r.id} className="emp-pcard">
+                <div className="emp-card-top">
+                  <div><b className="nm">{r.name}</b><div className="bd-m small">{r.role} · {rs(r.dailyWageInr ?? 0)} a day</div></div>
+                </div>
+                <div className="emp-box">
+                  <Line k="Days this month" v={r.wageDays} />
+                  <Line k="Earned this month" v={rs(r.wageEarnedInr)} />
+                  {r.balanceInr > 0 ? <Line k="Still owed" v={rs(r.balanceInr)} strong cls="o" /> : r.balanceInr < 0 ? <Line k="Advance with him" v={abs(r.balanceInr)} strong cls="g" /> : <Line k="Still owed" v="Nothing" />}
+                </div>
+                {r.balanceInr > 0 && (
+                  <div className="emp-pay">
+                    {modeSel(r)}
+                    <button className="bd-btn primary" disabled={busy === r.id} onClick={() => payOwed(r)}>{busy === r.id ? "…" : `Pay ${rs(r.balanceInr)} ▸`}</button>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </>
       )}
-      <div className="bd-m small">“Post and pay” writes “salary earned” and, if something is payable, “salary paid” into that person&apos;s ledger. Once per person per month. This ledger is separate from the Cash tally: type cash salary in the Cash tally&apos;s Salary line too, as before.</div>
+      <div className="bd-m small" style={{ marginTop: 8 }}>“Post and pay” writes “salary earned” and, if something is payable, “salary paid” into that person&apos;s ledger, once per person per month. This ledger is separate from the Cash tally: type cash salary in the Cash tally&apos;s Salary line too, as before.</div>
     </div>
   );
 }
@@ -491,14 +572,25 @@ function EntryModal({ emps, init, onClose, onSaved }: { emps: Emp[]; init: { emp
   return (
     <Modal title="New entry" onClose={() => !busy && onClose()}>
       <label>Person<select value={emp} onChange={(e) => setEmp(e.target.value)}>{emps.filter((e) => e.active).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
-      <div className="bd-row">
-        {Object.entries(ENTRY_TYPES).map(([k, v]) => <button key={k} type="button" className={`bd-chip${type === k ? " on" : ""}`} style={{ cursor: "pointer" }} onClick={() => setType(k)}>{v.label}</button>)}
-      </div>
+      {ENTRY_GROUPS.map((g) => (
+        <div key={g.title}>
+          <div className="bd-m tiny" style={{ fontWeight: 800, marginBottom: 4 }}>{g.title}</div>
+          <div className="bd-row" style={{ marginTop: 0 }}>
+            {g.types.map((k) => <button key={k} type="button" className={`bd-chip${type === k ? " on" : ""}`} style={{ cursor: "pointer" }} onClick={() => setType(k)}>{ENTRY_ICON[k]} {ENTRY_TYPES[k].label}</button>)}
+          </div>
+        </div>
+      ))}
       <div className="bd-m small">{def?.help}</div>
       {type === "PAY" && Number(amt) > Math.max(0, emps.find((x) => x.id === emp)?.balanceInr ?? 0) && (
         <div className="bd-m small" style={{ color: "#b45309" }}>He is owed {rs(Math.max(0, emps.find((x) => x.id === emp)?.balanceInr ?? 0))}. The extra {rs(Number(amt) - Math.max(0, emps.find((x) => x.id === emp)?.balanceInr ?? 0))} will show as an advance. Use “Advance given” if that is what it is.</div>
       )}
       <label>Amount (₹)<input inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} autoFocus style={{ fontSize: 22, textAlign: "right" }} /></label>
+      {(type === "ADV" || type === "PAY" || type === "CUT" || type === "BONUS") && (
+        <div className="bd-row" style={{ marginTop: 0 }}>
+          {[100, 500, 1000, 2000, 5000].map((n) => <button key={n} type="button" className="bd-chip" style={{ cursor: "pointer" }} onClick={() => setAmt(String(n))}>{rs(n)}</button>)}
+          {type === "PAY" && (emps.find((x) => x.id === emp)?.balanceInr ?? 0) > 0 && <button type="button" className="bd-chip on" style={{ cursor: "pointer" }} onClick={() => setAmt(String(emps.find((x) => x.id === emp)?.balanceInr ?? ""))}>All owed {rs(emps.find((x) => x.id === emp)?.balanceInr ?? 0)}</button>}
+        </div>
+      )}
       {def?.moves && <label>Paid by<select value={mode} onChange={(e) => setMode(e.target.value)}><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK">Bank</option></select></label>}
       <label>Date (blank = today)<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
       <label>Note<input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Diwali advance, 2 days absent" /></label>
@@ -552,6 +644,8 @@ function NewEmpModal({ edit, onClose, onSaved }: { edit?: Emp; onClose: () => vo
     sal: edit && edit.monthlySalaryInr ? String(edit.monthlySalaryInr) : "",
     day: edit?.dailyWageInr ? String(edit.dailyWageInr) : "",
     open: "",
+    phone: edit?.phone ?? "",
+    join: "",
     active: edit?.active ?? true,
   });
   const [busy, setBusy] = useState(false);
@@ -563,8 +657,8 @@ function NewEmpModal({ edit, onClose, onSaved }: { edit?: Emp; onClose: () => vo
     setErr(null);
     try {
       const pay = daily ? { payType: "DAILY", dailyWageInr: Number(f.day), ...(edit ? { monthlySalaryInr: 0 } : {}) } : { payType: "MONTHLY", monthlySalaryInr: Number(f.sal) };
-      if (edit) await api(`/api/employees/${edit.id}`, { method: "PATCH", json: { name: f.name, role: f.role, active: f.active, ...pay } });
-      else await api("/api/employees", { method: "POST", json: { name: f.name, role: f.role, ...pay, openingBalanceInr: Number(f.open) || 0 } });
+      if (edit) await api(`/api/employees/${edit.id}`, { method: "PATCH", json: { name: f.name, role: f.role, phone: f.phone, active: f.active, ...pay } });
+      else await api("/api/employees", { method: "POST", json: { name: f.name, role: f.role, phone: f.phone, joinDate: f.join || undefined, ...pay, openingBalanceInr: Number(f.open) || 0 } });
       onSaved();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not save.");
@@ -576,6 +670,8 @@ function NewEmpModal({ edit, onClose, onSaved }: { edit?: Emp; onClose: () => vo
     <Modal title={edit ? `Edit ${edit.name}` : "New employee"} onClose={() => !busy && onClose()}>
       <label>Name<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></label>
       <label>Work (counter, crushing, hamali, driver…)<input value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} /></label>
+      <label>Phone (optional, helps you find them)<input inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></label>
+      {!edit && <label>Joined on (blank = today)<input type="date" value={f.join} onChange={(e) => setF({ ...f, join: e.target.value })} /></label>}
       <div className="bd-row" role="radiogroup" aria-label="How this person is paid">
         <button type="button" role="radio" aria-checked={!daily} className={`bd-chip${!daily ? " on" : ""}`} style={{ cursor: "pointer" }} onClick={() => setF({ ...f, pay: "MONTHLY" })}>📅 Monthly salary</button>
         <button type="button" role="radio" aria-checked={daily} className={`bd-chip${daily ? " on" : ""}`} style={{ cursor: "pointer" }} onClick={() => setF({ ...f, pay: "DAILY" })}>🧑‍🏭 Daily wage (ದಿನಗೂಲಿ)</button>
