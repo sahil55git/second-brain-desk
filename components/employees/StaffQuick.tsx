@@ -30,6 +30,7 @@ export default function StaffQuick({ people, onSaved }: { people: Person[]; onSa
   const [busy, setBusy] = useState(false);
   const [late, setLate] = useState<LateSuggestion[]>([]);
   const [showRules, setShowRules] = useState(false);
+  const [open, setOpen] = useState(false);
   const [micOk, setMicOk] = useState(false);
   const [rec, setRec] = useState(false);
   const [lang, setLang] = useState("en-IN");
@@ -122,9 +123,14 @@ export default function StaffQuick({ people, onSaved }: { people: Person[]; onSa
 
   return (
     <div className="bd-card bd-noprint" style={{ marginBottom: 12 }}>
-      <div className="bd-row bd-gap">
-        <b style={{ fontSize: 16 }}>⚡ Quick entry</b>
-        <span className="bd-m small">Say or type: “Ramesh late 50”, “Suresh bonus 200”, “Ali oil not crushed”</span>
+      <button type="button" className="emp-fold" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span><b>⚡ Quick entry</b><span className="bd-m small"> — say or type “Ramesh late 50”</span></span>
+        <span className="emp-fold-r">{pending.length > 0 && <span className="bd-chip o">⏰ {pending.length} late</span>}<span aria-hidden="true">{open ? "▴" : "▾"}</span></span>
+      </button>
+      {open && (
+        <>
+      <div className="bd-row bd-gap" style={{ marginTop: 8 }}>
+        <span className="bd-m small">Examples: “Suresh bonus 200”, “Ali oil not crushed”, “Ganesh advance 500 upi”</span>
         <button className="bd-btn" style={{ marginLeft: "auto" }} onClick={() => setShowRules((v) => !v)}>⚙ Rules &amp; reasons</button>
       </div>
 
@@ -214,6 +220,8 @@ export default function StaffQuick({ people, onSaved }: { people: Person[]; onSa
       )}
 
       {showRules && <RulesEditor settings={settings} onSaved={(s) => { setSettings(s); setShowRules(false); onSaved("Rules saved ✓"); loadLate(); }} />}
+        </>
+      )}
     </div>
   );
 }

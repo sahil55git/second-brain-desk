@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceOf, earnedForDays, ledgerCsv, payrollNet, payrollSettle, recentMonths, validateEntry, validateReason, withRunning } from "../employeeLedger";
+import { ENTRY_GROUPS, ENTRY_TYPES, daysText, balanceOf, earnedForDays, ledgerCsv, payrollNet, payrollSettle, recentMonths, validateEntry, validateReason, withRunning } from "../employeeLedger";
 
 describe("employee ledger rules", () => {
   it("balance = earned − paid; negative is an advance", () => {
@@ -62,5 +62,14 @@ describe("employee ledger rules", () => {
     expect(payrollSettle(12000, -7500, 500)).toMatchObject({ net: 4500, advanceRecovered: 7000, deducted: 500, carryForward: 0 });
     // a balance owed from before is paid with the salary
     expect(payrollSettle(15000, 2000)).toMatchObject({ net: 17000, advanceRecovered: 0 });
+  });
+  it("every entry type is in exactly one menu category", () => {
+    const listed = ENTRY_GROUPS.flatMap((g) => g.types).sort();
+    expect(listed).toEqual(Object.keys(ENTRY_TYPES).sort());
+  });
+  it("days text, including none", () => {
+    expect(daysText(0)).toBe("0 days");
+    expect(daysText(0.5)).toBe("½ day");
+    expect(daysText(2.5)).toBe("2½ days");
   });
 });

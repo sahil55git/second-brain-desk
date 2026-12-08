@@ -13,6 +13,13 @@ export const ENTRY_TYPES: Record<Exclude<EntryType, "OPEN">, { label: string; si
   PAY: { label: "Salary paid", side: "debit", moves: true, help: "Money paid out against what is owed." },
   CUT: { label: "Deduction", side: "debit", moves: false, help: "Fine, damage, late. Reduces what is owed. No cash moves. Absent days are taken care of by the days present at month-end, so do not enter them again here." },
 };
+/** The entry types by category, for menus: what adds to the balance, what pays out, what only reduces it. */
+export const ENTRY_GROUPS: { title: string; types: Exclude<EntryType, "OPEN">[] }[] = [
+  { title: "EARNED — adds to what the shop owes", types: ["EARN", "WAGE", "BONUS"] },
+  { title: "PAID OUT — money given to the person", types: ["ADV", "PAY"] },
+  { title: "DEDUCTED — no cash moves", types: ["CUT"] },
+];
+export const ENTRY_ICON: Record<Exclude<EntryType, "OPEN">, string> = { EARN: "💰", WAGE: "🧑‍🏭", BONUS: "🎁", ADV: "💸", PAY: "💵", CUT: "➖" };
 export const TYPE_LABEL: Record<EntryType, string> = { ...Object.fromEntries(Object.entries(ENTRY_TYPES).map(([k, v]) => [k, v.label])), OPEN: "Opening balance" } as Record<EntryType, string>;
 
 export const MAX_AMOUNT_INR = 10_000_000;
@@ -167,6 +174,7 @@ export function cleanDays(v: unknown): number | null {
 
 /** "1 day × ₹600", "½ day × ₹600", "2½ days × ₹600" */
 export function daysText(days: number): string {
+  if (!(days > 0)) return "0 days";
   const whole = Math.floor(days);
   const half = days - whole >= 0.5;
   const n = whole === 0 ? "½" : `${whole}${half ? "½" : ""}`;

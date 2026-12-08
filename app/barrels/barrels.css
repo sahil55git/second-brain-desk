@@ -332,15 +332,15 @@ button.bd-chip { cursor: pointer; padding: 6px 12px; font-size: 13px; }
 .bd-pbtn.off { opacity: .4; border-style: dashed; cursor: not-allowed; }
 
 /* drop-down menus, weight edit window, entry layout */
-.bd-menuback { position: fixed; inset: 0; z-index: 90; }
-.bd-menu { position: fixed; z-index: 91; background: var(--bd-card); border: 1px solid var(--bd-line); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.35); padding: 6px; display: flex; flex-direction: column; gap: 2px; max-height: 70vh; overflow: auto; }
+.bd-menuback { position: fixed; inset: 0; z-index: 8100; }
+.bd-menu { position: fixed; z-index: 8101; background: var(--bd-card); border: 1px solid var(--bd-line); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.35); padding: 6px; display: flex; flex-direction: column; gap: 2px; max-height: 70vh; overflow: auto; }
 .bd-mh { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; color: var(--bd-soft); padding: 8px 10px 2px; }
 .bd-mi { display: block; text-align: left; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; font-size: 13.5px; padding: 9px 10px; border-radius: 8px; text-decoration: none; cursor: pointer; min-height: 20px; }
 .bd-mi:hover { background: color-mix(in srgb, var(--bd-acc) 14%, transparent); }
 .bd-mi.red { color: #ff8a7a; }
 .bd-mi.off { opacity: .38; cursor: not-allowed; }
 .bd-dots { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--bd-line); background: var(--bd-card); color: inherit; font-weight: 800; font-size: 16px; cursor: pointer; padding: 0; }
-.bd-modalback { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.55); display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; }
+.bd-modalback { position: fixed; inset: 0; z-index: 9000; background: rgba(0,0,0,.55); display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; }
 .bd-modal { background: var(--bd-card); border: 1px solid var(--bd-line); border-radius: 16px; padding: 18px; width: min(440px, 92vw); display: grid; gap: 10px; text-align: left; }
 .bd-modal label { display: grid; gap: 4px; font-weight: 800; font-size: 13px; }
 .bd-modal h3 { margin: 0; }
@@ -664,3 +664,67 @@ button.bd-chip { cursor: pointer; padding: 6px 12px; font-size: 13px; }
 .bd-simple-item .go { grid-area: go; font-weight: 800; padding: 10px 14px; border-radius: 999px; background: var(--accent, #1d5fa8); color: #fff; white-space: nowrap; }
 .bd-simple-item.warn small { color: #c8352e; opacity: 1; font-weight: 700; }
 .bd-simple .bd-btn.big { min-height: 52px; font-size: 16px; }
+
+/* Employee ledger: phone first. One order on every tab: pick → numbers → list. */
+.emp-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.emp-tabs button { border: 2px solid var(--bd-line); background: var(--bd-card); color: inherit; border-radius: 12px; padding: 6px 2px 5px; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px; line-height: 1.15; min-width: 0; }
+.emp-tabs .ic { font-size: 20px; }
+.emp-tabs .en { font-size: 12px; font-weight: 800; white-space: nowrap; }
+.emp-tabs .kn { font-size: 10.5px; color: var(--bd-soft); white-space: nowrap; }
+.emp-tabs button.on { border-color: var(--bd-acc); background: color-mix(in srgb, var(--bd-acc) 12%, var(--bd-card)); }
+.emp-sum { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+.emp-sum .l { font-size: 11px; color: var(--bd-soft); font-weight: 700; }
+.emp-sum .v { font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.emp-sum .o .v { color: var(--bd-o); } .emp-sum .g .v { color: var(--bd-g); }
+.emp-fold { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; background: none; border: none; color: inherit; font: inherit; text-align: left; padding: 0; cursor: pointer; }
+.emp-fold-r { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.emp-pick { display: flex; gap: 8px; margin-bottom: 8px; }
+.emp-pick > * { flex: 1 1 0; min-width: 0; justify-content: center; }
+.emp-pick > .bd-btn, .emp-pick > button { padding: 10px 8px; white-space: nowrap; }
+.emp-ledger h2 { font-size: 20px; }
+.emp-h { margin: 14px 0 6px !important; font-size: 15px !important; }
+.emp-box { border: 1px solid var(--bd-line); border-radius: 12px; padding: 2px 12px; margin: 6px 0; }
+.emp-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--bd-line); font-size: 14px; }
+.emp-line:last-child { border-bottom: none; }
+.emp-line b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.emp-line.g b { color: var(--bd-g); } .emp-line.r b { color: var(--bd-r); } .emp-line.o b { color: var(--bd-o); }
+.emp-line.strong { font-weight: 800; font-size: 15px; }
+.emp-line.strong b { font-size: 20px; }
+.emp-tbl td, .emp-tbl th { padding: 6px 5px; }
+.emp-tbl .nw { white-space: nowrap; font-weight: 700; }
+.emp-tbl .pos { color: var(--bd-g); font-weight: 700; } .emp-tbl .neg { color: var(--bd-r); font-weight: 700; }
+.emp-tbl .bd-dots { width: 30px; height: 30px; }
+.emp-tbl .bd-chip { font-size: 11px; padding: 1px 7px; line-height: 1.25; }
+@media (max-width: 640px) { .emp-tbl { font-size: 12.5px; } .emp-tbl th { font-size: 11px; } }
+.emp-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.emp-card-top .nm { font-size: 17px; }
+.emp-bal { text-align: right; flex: 0 0 auto; }
+.emp-bal .v { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.emp-bal .l { font-size: 11px; font-weight: 700; color: var(--bd-soft); }
+.emp-bal.g .v { color: var(--bd-g); } .emp-bal.o .v { color: var(--bd-o); }
+.emp-actions { display: flex; gap: 8px; margin-top: 8px; }
+.emp-actions .bd-btn { flex: 1 1 0; justify-content: center; }
+.emp-actions .bd-btn.sq { flex: 0 0 46px; }
+.emp-month { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.emp-month h2 { margin: 0; font-size: 20px; }
+.emp-pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; margin-top: 8px; }
+.emp-pcard { border: 1px solid var(--bd-line); border-radius: 12px; padding: 10px 12px; }
+.emp-pin { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 2px; }
+.emp-pin label { display: grid; gap: 3px; font-size: 12px; font-weight: 700; color: var(--bd-soft); }
+.emp-pin input { width: 100%; text-align: right; font-size: 18px; }
+.emp-pay { display: flex; gap: 8px; margin-top: 8px; }
+.emp-pay select { flex: 0 0 96px; }
+.emp-pay .bd-btn { flex: 1 1 0; justify-content: center; }
+.emp-find { width: 100%; margin-bottom: 6px; }
+.emp-filter { margin: 0 0 8px; }
+.emp-name { background: none; border: none; color: inherit; font: inherit; font-weight: 800; font-size: 17px; padding: 0; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--bd-line); text-underline-offset: 4px; }
+.emp-actions .bd-btn { padding: 8px 6px; white-space: nowrap; font-size: 13px; }
+.emp-actions .bd-btn.sq { flex: 0 0 42px; padding: 8px 0; }
+.emp-people { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 6px; scrollbar-width: thin; }
+.emp-pchip { flex: 0 0 auto; border: 2px solid var(--bd-line); background: var(--bd-card); color: inherit; border-radius: 12px; padding: 6px 12px; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; text-align: left; }
+.emp-pchip b { font-size: 14px; }
+.emp-pchip span { font-size: 11px; color: var(--bd-soft); font-weight: 700; }
+.emp-pchip span.g { color: var(--bd-g); } .emp-pchip span.o { color: var(--bd-o); }
+.emp-pchip.on { border-color: var(--bd-acc); background: color-mix(in srgb, var(--bd-acc) 14%, var(--bd-card)); }
+.emp-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.emp-quick .bd-btn { justify-content: center; padding: 10px 4px; font-size: 13px; white-space: nowrap; }
