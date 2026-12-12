@@ -10,7 +10,6 @@ import { prisma, safeDbCall } from "@/lib/db";
 import { cashGapFlag } from "@/lib/calculations";
 import { computeOpening, getUser, isValidDate, loadConfig, movementsFor } from "@/lib/registerServer";
 import { DENOMINATIONS, businessDate, cashCutoffMs, denominationTotal, toClosingBuckets, type RegisterEntryLike } from "@/lib/register";
-import { sessionStamp } from "@/lib/stockTally";
 import { loadMemoView } from "@/lib/memoServer";
 
 export async function POST(req: NextRequest) {
@@ -41,6 +40,7 @@ export async function POST(req: NextRequest) {
 
   const result = await safeDbCall(async () => {
     const now = new Date();
+    const countedAt = new Date(cashCutoffMs(body.date, session, now.getTime()));
     const cfg = await loadConfig();
     const [opening, { entries, jwEvents }] = await Promise.all([
       computeOpening(body.date, cfg),
@@ -77,6 +77,7 @@ export async function POST(req: NextRequest) {
         where: { id: stockOnly.id },
         data: {
           ...buckets,
+          createdAt: countedAt,
           counterCashInr: counted,
           systemCashInr: systemCash,
           cashDiffInr: diff,
@@ -99,7 +100,7 @@ export async function POST(req: NextRequest) {
         cashMismatch: flagged,
         denoms: { ...denoms, coins, ...(direct > 0 ? { direct } : {}) } as Prisma.InputJsonValue,
         source: "register",
-        createdAt: body.date === todayIst ? now : sessionStamp(body.date, session),
+        createdAt: countedAt,
       },
     });
     await logCount();

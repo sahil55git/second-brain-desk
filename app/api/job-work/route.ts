@@ -36,6 +36,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "seedKg must be a positive number" }, { status: 400 });
   }
 
+  const advances = [advanceCustomerInr, advanceAutoInr].map(v => Number(v ?? 0));
+  if (advances.some(v => !Number.isFinite(v) || v < 0)) {
+    return NextResponse.json({ error: "Enter a valid non-negative advance." }, { status: 400 });
+  }
   // an intake kept offline and sent again must not become a second intake (phantom seed on the books)
   if ((await claimOp(body.clientId, "jobwork.intake")) === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
 
@@ -46,8 +50,9 @@ export async function POST(req: NextRequest) {
         vehicleNo: vehicleNo || null,
         seedKg,
         cakeOwnership: cakeOwnership === "CUSTOMER" ? "CUSTOMER" : "SHOP",
-        advanceCustomerInr: Number(advanceCustomerInr) || 0,
-        advanceAutoInr: Number(advanceAutoInr) || 0,
+        advanceGiven: cakeOwnership !== "CUSTOMER" || body.advanceGiven === true,
+        advanceCustomerInr: advances[0],
+        advanceAutoInr: advances[1],
         cans: cans || {},
         notes: notes || null,
         createdByName: user?.name ?? null,

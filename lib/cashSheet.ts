@@ -5,7 +5,7 @@
 //
 // Sales on the memo sheet are the whole day's sales (cash + GPay + PhonePe). The UPI part
 // never reached the drawer, so it is taken off: typed UPI totals if given, else the app's UPI sales.
-import { entryCashEffect, entryChannel, type CashEvent, type RegisterEntryLike } from "./register";
+import { entryCashEffect, entryChannel, postedEntries, type CashEvent, type RegisterEntryLike } from "./register";
 
 export const SHEET_LINES = ["OPENING", "SALE", "UDHAAR", "OTHER_IN", "PURCHASE", "EXPENSE", "JOBWORK", "SALARY", "OWNER_DRAW"] as const;
 export type SheetLine = (typeof SHEET_LINES)[number];
@@ -39,7 +39,7 @@ export function appSheet(opening: number, entries: RegisterEntryLike[], jwEvents
   const o = Object.fromEntries(SHEET_LINES.map((l) => [l, { cash: 0, amount: 0, upi: 0 }])) as Record<SheetLine, AppLineCash>;
   o.OPENING.cash = opening;
   o.OPENING.amount = opening;
-  for (const e of entries) {
+  for (const e of postedEntries(entries)) {
     if (uptoMs !== undefined && +new Date(e.createdAt) > uptoMs) continue;
     const line: SheetLine =
       e.kind === "SALE" || e.kind === "FRESH_CRUSH" ? "SALE"

@@ -1,30 +1,21 @@
-// 💾 Full backup: every business table as CSV + one JSON, in a zip. Secrets are never included
-// (passwords, device tokens, bot tokens and codes, print-agent keys are left out).
+// Export one consistent snapshot. A missing delegate or failed read must abort the ZIP.
 import { prisma } from "@/lib/db";
 import { makeZip, toCsv } from "@/lib/zip";
-
-// table → prisma delegate name; tables with secrets are not listed
-const TABLES = [
-  "party", "item", "businessSettings", "salesInvoice", "salesLineItem", "salesReturn", "purchaseBill", "purchaseLineItem", "expense", "jobWorkIntake", "dailyClosing",
-  "mfgBatch", "tankReading", "tankMovement", "registerEntry", "registerConfig", "oilReceipt", "barrel", "barrelEvent", "fleetBarrel", "fleetEvent", "heldBill", "stockAdjustment",
-  "cashMemoTotal", "cashHandover", "cashTallyLog", "labelTemplate", "employee", "employeeEntry", "employeeEvent", "udhaarNote", "attendance", "task", "purchaseOrder",
-  "machineLog", "customerOrder", "opsRecord", "appSetting",
-] as const;
-const DROP: Record<string, string[]> = { attendance: ["photo"], appSetting: [] };
+import { collectBackup, TABLES } from "./backupData";
 
 export async function backupZip(): Promise<{ bytes: Uint8Array; counts: Record<string, number> }> {
+  const all = await prisma.$transaction(tx => collectBackup(table => {
+    const delegate = tx[table] as unknown as { findMany(): Promise<Record<string, unknown>[]> };
+    return delegate.findMany();
+  }), { isolationLevel: "RepeatableRead", timeout: 45000 });
   const files: { name: string; data: string }[] = [];
-  const all: Record<string, unknown[]> = {};
   const counts: Record<string, number> = {};
   for (const t of TABLES) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rows: Record<string, unknown>[] = await ((prisma as any)[t]?.findMany?.() ?? Promise.resolve([])).catch(() => []);
-    const clean = rows.map((r) => { const o = { ...r }; for (const k of DROP[t] || []) delete o[k]; return o; });
-    all[t] = clean;
+    const clean = all[t];
     counts[t] = clean.length;
     files.push({ name: `csv/${t}.csv`, data: toCsv(clean) });
   }
-  files.unshift({ name: "backup.json", data: JSON.stringify({ exportedAt: new Date().toISOString(), counts, tables: all }) });
-  files.push({ name: "README.txt", data: "Second Brain Desk backup. backup.json has every table; csv/ has one file per table (open in Excel / Google Sheets). Passwords, device and bot tokens are not included." });
+  files.unshift({ name: "backup.json", data: JSON.stringify({ version: 2, complete: true, included: TABLES, exportedAt: new Date().toISOString(), counts, tables: all }) });
+  files.push({ name: "README.txt", data: "Second Brain Desk backup. backup.json lists the included business tables and counts; csv/ has one file per table (open in Excel / Google Sheets). This is a business export. Preserve database backups separately for full recovery. User accounts, attendance photos and attachments are excluded." });
   return { bytes: makeZip(files), counts };
 }

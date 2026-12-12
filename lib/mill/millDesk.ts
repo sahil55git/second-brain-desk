@@ -141,6 +141,7 @@ export function intakeData(j: MillJob, by: string | null, serial: number | null)
     customer: (place ? `${j.customer} (${place})` : j.customer).slice(0, 120),
     seedKg: num(j.seedKg),
     cakeOwnership: j.cake,
+    advanceGiven: true,
     advanceCustomerInr: netAdvC(j),
     advanceAutoInr: netAdvA(j),
     cans: intakeCans(j.cans) as Prisma.InputJsonValue,

@@ -67,6 +67,8 @@ export async function POST(
       const entryLike = {
         seedKg: entry.seedKg,
         cakeOwnership: entry.cakeOwnership as "SHOP" | "CUSTOMER",
+        advanceGiven: entry.advanceGiven,
+        notes: entry.notes,
         advanceCustomerInr: entry.advanceCustomerInr,
         advanceAutoInr: entry.advanceAutoInr,
         cans: entry.cans as Record<string, { qty: number; rate: number }> | null,

@@ -379,11 +379,38 @@ export function isPayPendingEntry(e: { details?: unknown }): boolean {
   return !!t && t.payPending === true;
 }
 
+// The counter stores payment tracking on the first row. Resolve it before
+// applying a time window, even when another row was inserted at settlement.
+type PaymentTrack = { payPending?: boolean; cashWait?: boolean; cashOk?: { at?: string } };
+function paymentTrack(e: { details?: unknown }) {
+  return (e.details as { track?: PaymentTrack } | null)?.track;
+}
+
+export function postedEntries<T extends RegisterEntryLike>(rows: T[]): T[] {
+  const groups = new Map<string, PaymentTrack>();
+  for (const row of rows) {
+    const sp = splitInfo(row.details);
+    const track = paymentTrack(row);
+    if (sp && track && (sp.i === 1 || !groups.has(sp.id))) groups.set(sp.id, track);
+  }
+  return rows.flatMap((row): T[] => {
+    const sp = splitInfo(row.details);
+    const track = (sp && groups.get(sp.id)) || paymentTrack(row);
+    if (track?.payPending) return [];
+    if (row.paymentMode !== "CASH" || !track?.cashWait) return [row];
+    const at = track.cashOk?.at;
+    if (!at || !Number.isFinite(Date.parse(at))) return [];
+    return [{ ...row, createdAt: at, details: { ...(row.details as object), track } }];
+  });
+}
+
 /** Effect of one register entry on the physical counter cash. */
 export function entryCashEffect(e: RegisterEntryLike): number {
   const side = KIND_SIDE[e.kind];
   if (side === "oth") return -e.amountInr; // pigmee / owner draw always leave as cash
   if (e.paymentMode !== "CASH") return 0;
+  const track = paymentTrack(e);
+  if (track?.cashWait && !track.cashOk) return 0;
   if (isPayPendingEntry(e)) return 0; // printed but not paid yet: not in the drawer until "Receive payment"
   return side === "in" ? e.amountInr : -e.amountInr;
 }
@@ -398,6 +425,7 @@ export interface JobWorkLike {
   createdAt: string | Date;
   /** Job notes; a "[mill:…]" mark means a Mill Desk job, whose advance was cash we gave out. */
   notes?: string | null;
+  advanceGiven?: boolean | null;
   /** "UPI" when the settlement was paid by UPI; anything else (or missing) is counter cash. */
   settlementMode?: string | null;
 }
@@ -425,7 +453,7 @@ export interface CashEvent {
 export function jobWorkCashEvents(j: JobWorkLike): CashEvent[] {
   const sign = j.cakeOwnership === "SHOP" ? -1 : 1;
   // A Mill Desk advance is always cash we handed out, whoever keeps the khali.
-  const advSign = advanceIsGiven({ notes: j.notes }) ? -1 : sign;
+  const advSign = advanceIsGiven(j) ? -1 : sign;
   const events: CashEvent[] = [];
   const adv = (j.advanceCustomerInr || 0) + (j.advanceAutoInr || 0);
   if (adv) {
@@ -491,6 +519,8 @@ export function dayTotals(entries: RegisterEntryLike[], jwEvents: CashEvent[] = 
   };
   for (const e of entries) {
     t.byKind[e.kind] = (t.byKind[e.kind] || 0) + e.amountInr;
+  }
+  for (const e of postedEntries(entries)) {
     const side = KIND_SIDE[e.kind];
     if (e.kind === "PIGMEE") t.pigmee += e.amountInr;
     else if (e.kind === "OWNER_DRAW") t.ownerDraw += e.amountInr;
@@ -528,7 +558,7 @@ export function systemCash(
   uptoMs?: number
 ): number {
   let c = opening;
-  for (const e of entries) {
+  for (const e of postedEntries(entries)) {
     if (uptoMs !== undefined && +new Date(e.createdAt) > uptoMs) continue;
     c += entryCashEffect(e);
   }
@@ -562,7 +592,7 @@ export function toClosingBuckets(
     cashOutDraw: 0,
     cashOutOther: 0,
   };
-  for (const e of entries) {
+  for (const e of postedEntries(entries)) {
     if (uptoMs !== undefined && +new Date(e.createdAt) > uptoMs) continue;
     const eff = entryCashEffect(e);
     if (!eff) continue;

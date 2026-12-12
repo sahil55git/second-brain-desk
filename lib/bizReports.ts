@@ -31,6 +31,7 @@ import {
   STOCK_GAP_CHIP_THRESHOLD_KG,
   STOCK_PRODUCTS,
   expectedSettlementWithRate,
+  advanceIsGiven,
 } from "./calculations";
 import { computeBarrelYield } from "./mfgCalculations";
 import type { AdjustRecord } from "./stockAdjust";
@@ -40,6 +41,7 @@ import {
   KIND_SIDE,
   businessDate,
   entryChannel,
+  postedEntries,
   freshCrushStats,
   freshCrushTotals,
   normalizeFreshCrush,
@@ -590,7 +592,7 @@ export function cashReport(d: BizData, s: DateSpan) {
   const counts = d.closings
     .filter((c) => inSpan(c.date, s) && (c as { source?: string | null }).source !== "register-stock")
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  const reg = d.register.filter((x) => inSpan(x.date, s));
+  const reg = postedEntries(d.register.filter((x) => inSpan(x.date, s)));
   let cashIn = 0,
     cashOut = 0,
     upiIn = 0,
@@ -741,7 +743,7 @@ function creditInvoiceStatus(d: BizData, asOf: string) {
 // ---------------------------------------------------------------------------
 export function dayBook(d: BizData, s: DateSpan) {
   const rows: { at: string; date: string; source: string; type: string; party: string; detail: string; mode: string; in: number; out: number }[] = [];
-  for (const e of d.register.filter((x) => inSpan(x.date, s))) {
+  for (const e of postedEntries(d.register.filter((x) => inSpan(x.date, s)))) {
     const side = KIND_SIDE[e.kind];
     rows.push({
       at: e.createdAt,
@@ -766,8 +768,9 @@ export function dayBook(d: BizData, s: DateSpan) {
   for (const j of d.jobWork) {
     const intakeDay = createdDate(j.createdAt);
     const adv = (j.advanceCustomerInr || 0) + (j.advanceAutoInr || 0);
+    const given = j.cakeOwnership === "SHOP" || advanceIsGiven(j);
     if (adv && inSpan(intakeDay, s))
-      rows.push({ at: j.createdAt, date: intakeDay, source: "Job-work", type: "ADVANCE", party: j.customer, detail: `${j.seedKg} kg intake`, mode: "CASH", in: j.cakeOwnership === "CUSTOMER" ? adv : 0, out: j.cakeOwnership === "SHOP" ? adv : 0 });
+      rows.push({ at: j.createdAt, date: intakeDay, source: "Job-work", type: "ADVANCE", party: j.customer, detail: `${j.seedKg} kg intake`, mode: "CASH", in: given ? 0 : adv, out: given ? adv : 0 });
     if (j.settled && j.settledAt && inSpan(createdDate(j.settledAt), s)) {
       const amt = j.settlementAmountInr || 0;
       rows.push({ at: j.settledAt, date: createdDate(j.settledAt), source: "Job-work", type: "SETTLEMENT", party: j.customer, detail: `${j.seedKg} kg`, mode: String(j.settlementMode || "").toUpperCase() === "UPI" ? "UPI" : "CASH", in: j.cakeOwnership === "CUSTOMER" ? amt : 0, out: j.cakeOwnership === "SHOP" ? amt : 0 });

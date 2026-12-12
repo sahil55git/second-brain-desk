@@ -41,14 +41,14 @@ export interface JobWorkEntryLike {
   /** Job notes: a Mill Desk job carries a "[mill:…]" mark in them. */
   notes?: string | null;
   /** True when the advance is money the shop already handed over (Mill Desk jobs). */
-  advanceGiven?: boolean;
+  advanceGiven?: boolean | null;
 }
 
 /**
  * Mill Desk rule (Sahil, 21 Nov): an advance is cash the shop already gave the customer or the
  * tempo. If the customer then takes the khali there is no payout to set it against, so the
  * customer pays back the advance on top of the khali money and the cans.
- * The older job-work desk keeps its own rule (an advance the customer paid in).
+ * For records predating explicit direction, preserve the original note-based rule.
  */
 export function advanceIsGiven(e: Pick<JobWorkEntryLike, "notes" | "advanceGiven">): boolean {
   return e.advanceGiven ?? /\[mill:/.test(e.notes || "");
