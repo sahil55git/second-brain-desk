@@ -1,3 +1,4 @@
+import { gate } from "@/lib/staffGate";
 // One held counter bill: open it on this device (claim), update it, or remove it (paid / dropped).
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
@@ -9,6 +10,8 @@ type Ctx = { params: { id: string } };
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   const user = await getUser(req);
   if (!user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const denied = await gate(user, ["sale"]);
+  if (denied) return denied;
   const body = await req.json().catch(() => ({}));
   const device = typeof body?.device === "string" ? body.device.slice(0, 60) : "";
   const found = await safeDbCall(() => prisma.counterHold.findUnique({ where: { id: params.id } }));
@@ -41,7 +44,10 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
 }
 
 export async function DELETE(req: NextRequest, { params }: Ctx) {
-  if (!(await getUser(req))) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const denied = await gate(user, ["sale"]);
+  if (denied) return denied;
   const r = await safeDbCall(() => prisma.counterHold.deleteMany({ where: { id: params.id } }));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ data: { deleted: r.data.count } });

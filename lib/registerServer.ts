@@ -44,10 +44,10 @@ export async function loadConfig(): Promise<RegisterConfigData> {
   return normalizeConfig(row?.data);
 }
 
-export async function saveConfig(cfg: RegisterConfigData) {
+export async function saveConfig(cfg: RegisterConfigData, db: Pick<typeof prisma, "registerConfig"> = prisma) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const data = cfg as any;
-  await prisma.registerConfig.upsert({
+  await db.registerConfig.upsert({
     where: { id: "singleton" },
     create: { id: "singleton", data },
     update: { data },

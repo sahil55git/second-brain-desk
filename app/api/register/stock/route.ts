@@ -1,3 +1,4 @@
+import { gate } from "@/lib/staffGate";
 // Quick stock tally — the Daily Closing desk's 10-product oil-stock count,
 // entered from the Quick Register. Stored on the same DailyClosing row as
 // that session's cash count (Tally 1 = AFTERNOON, Tally 2 = NIGHT), so the
@@ -19,6 +20,8 @@ const SOURCES = ["register", "register-stock"];
 export async function GET(req: NextRequest) {
   const user = await getUser(req);
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const denied = await gate(user, ["stock"]);
+  if (denied) return denied;
   const date = req.nextUrl.searchParams.get("date");
   if (!isValidDate(date)) return NextResponse.json({ error: "date=YYYY-MM-DD is required" }, { status: 400 });
   const result = await safeDbCall(async () => {
@@ -55,6 +58,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await getUser(req);
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const denied = await gate(user, ["stock"]);
+  if (denied) return denied;
   const body = await req.json().catch(() => ({}));
   const session = body.session === "NIGHT" ? "NIGHT" : body.session === "AFTERNOON" ? "AFTERNOON" : null;
   if (!session || !isValidDate(body.date)) {

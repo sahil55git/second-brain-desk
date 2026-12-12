@@ -1,7 +1,15 @@
+import { gate, restricted, unavailable } from "@/lib/staffGate";
+import { getUser } from "@/lib/registerServer";
+import { staffLimit } from "@/lib/approval";
+import { writeAudit } from "@/lib/auditServer";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const denied = await gate(user, ["expense", "correct"]);
+  if (denied) return denied;
   const result = await safeDbCall(() =>
     prisma.expense.findMany({
       orderBy: { createdAt: "desc" },
@@ -15,6 +23,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const denied = await gate(user, ["expense"]);
+  if (denied) return denied;
   const body = await req.json();
   const { date, category, amountInr, partyId, paymentMode, notes } = body;
 
@@ -32,8 +44,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "amountInr must be a positive number" }, { status: 400 });
   }
 
-  const result = await safeDbCall(() =>
-    prisma.expense.create({
+  if (!user.isOwner) {
+    const lim = await safeDbCall(() => prisma.appSetting.findUnique({ where: { key: "approvals" } }));
+    if (!lim.ok) return unavailable();
+    if (amount > staffLimit(lim.data?.data)) {
+      await restricted(user, "Expense over limit on direct desk");
+      return NextResponse.json({ error: "Enter this expense in Quick Register for owner approval." }, { status: 403 });
+    }
+  }
+  const result = await safeDbCall(() => prisma.$transaction(async tx => {
+    const saved = await tx.expense.create({
       data: {
         date,
         category: category.trim(),
@@ -43,8 +63,10 @@ export async function POST(req: NextRequest) {
         notes: notes || null,
       },
       include: { party: { select: { id: true, name: true } } },
-    })
-  );
+    });
+    await writeAudit(tx, user, "CREATE", "Expense", saved.id, saved.category + " ₹" + amount, null, saved);
+    return saved;
+  }));
 
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 503 });

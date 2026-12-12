@@ -15,6 +15,10 @@ export const PAGE_DEFS = [
   { key: "settings", label: "Settings" },
 ] as const;
 export const FN_DEFS = [
+  { key: "correct", label: "Edit / cancel saved entries", icon: "✏️" },
+  { key: "refund", label: "Issue refunds", icon: "↩️" },
+  { key: "opening", label: "Correct opening cash", icon: "🔐" },
+  { key: "cashier", label: "Shared sales queue / receive payment", icon: "💵" },
   { key: "sale", label: "Sale", icon: "💰" },
   { key: "purchase", label: "Purchase", icon: "🛒" },
   { key: "expense", label: "Expense", icon: "🧾" },
@@ -84,7 +88,7 @@ export const BUILTIN_PROFILES: ProfileDef[] = [
     who: "sale, expense, udhaar and cash count",
     perms: {
       pg: fill(PAGE_DEFS, false, { register: true, sales: true }),
-      fn: fill(FN_DEFS, false, { sale: true, expense: true, udhaar: true, count: true }),
+      fn: fill(FN_DEFS, false, { sale: true, cashier: true, expense: true, udhaar: true, count: true }),
       win: fill(WIN_DEFS, true),
       hide: fill(HIDE_DEFS, true),
     },
@@ -148,6 +152,7 @@ export function pagesForPath(pathname: string): PageKey[] | null {
   // Lookups that the Quick Register forms use (party picker, stock figures, bills)
   // open for anyone who can use the register, as well as for their own page.
   if (under("/api/register/stock")) return ["register", "stock"];
+  if (under("/api/settings/app")) return null; // the route checks allowed read keys and owner-only writes
   if (under("/register") || under("/api/register") || under("/cash") || under("/api/expenses") || under("/api/daily-closing")) return ["register"];
   if (under("/stock") || under("/tallies")) return ["stock"];
   if (under("/api/tallies") || under("/api/stock-adjustments") || under("/api/tank")) return ["stock", "register"];
@@ -171,7 +176,14 @@ export function pagesForPath(pathname: string): PageKey[] | null {
 
 export function pathAllowed(p: Perms, pathname: string): boolean {
   const need = pagesForPath(pathname);
-  return !need || need.some((k) => canPage(p, k));
+  if (!need) return true;
+  // Register-only operators require an explicit job-work grant to open the mill.
+  if (need.includes("register") && need.includes("jobwork") && !need.includes("parties")) {
+    return need.some(k => k === "register" ? canPage(p,k) && canFn(p,"jobwork") : canPage(p,k));
+  }
+  if (/^\/register\/cashier(?:\/|$)/.test(pathname) && !(p.fn.sale && p.fn.cashier)) return false;
+  if (/^\/register\/counter(?:\/|$)/.test(pathname) && !p.fn.sale) return false;
+  return need.some(k => canPage(p,k));
 }
 
 export const MASK = "••••";

@@ -13,14 +13,15 @@ interface Row { id: string; date: string; kind: string; item: string | null; ite
 export async function GET(req: NextRequest) {
   const user = await getUser(req);
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const own = user.isOwner ? {} : { createdByName: user.name };
   const from = businessDate(Date.now() - 60 * 86400000);
   const select = { id: true, date: true, kind: true, item: true, itemLabel: true, amountInr: true, paymentMode: true, partyName: true, notes: true, createdByName: true, details: true } as const;
   const pending = await safeDbCall<Row[]>(() =>
-    prisma.registerEntry.findMany({ where: { date: { gte: from }, details: { path: ["approval"], equals: "pending" } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 200, select })
+    prisma.registerEntry.findMany({ where: { ...own, date: { gte: from }, details: { path: ["approval"], equals: "pending" } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 200, select })
   );
   if (!pending.ok) return NextResponse.json({ error: pending.error }, { status: 503 });
   const rejected = await safeDbCall<Row[]>(() =>
-    prisma.registerEntry.findMany({ where: { date: { gte: from }, details: { path: ["approval"], equals: "rejected" } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 50, select })
+    prisma.registerEntry.findMany({ where: { ...own, date: { gte: from }, details: { path: ["approval"], equals: "rejected" } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 50, select })
   );
   if (!rejected.ok) return NextResponse.json({ error: rejected.error }, { status: 503 });
   const lim = await safeDbCall(() => prisma.appSetting.findUnique({ where: { key: "approvals" } }));

@@ -1,3 +1,5 @@
+import { gate } from "@/lib/staffGate";
+import { kindToFn } from "@/lib/access";
 import { postingLock, checkRefund } from "@/lib/posting";
 // Quick Register — fix (PATCH) or delete a mistaken entry. Staff may change or delete only
 // today's entries (fixing a typo at the counter); the Owner may change or delete any entry.
@@ -16,6 +18,8 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   if (!found.ok) return NextResponse.json({ error: found.error }, { status: 503 });
   if (!found.data) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  const denied = await gate(user, [kindToFn(found.data.kind), "correct", ...(found.data.kind === "SALE_RETURN" ? ["refund" as const] : [])], found.data.kind === "SALE" ? "cancel" : undefined);
+  if (denied) return denied;
   if (!user.isOwner && found.data.date !== businessDate(Date.now())) {
     return NextResponse.json(
       { error: "Only the owner can delete entries from earlier days." },
@@ -72,6 +76,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (!found.ok) return NextResponse.json({ error: found.error }, { status: 503 });
   const e = found.data;
   if (!e) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const denied = await gate(user, [kindToFn(e.kind), "correct", ...(e.kind === "SALE_RETURN" ? ["refund" as const] : [])], e.kind === "SALE" ? "cancel" : undefined);
+  if (denied) return denied;
   if (!user.isOwner && e.date !== businessDate(Date.now())) {
     return NextResponse.json({ error: "Only the owner can change entries from earlier days." }, { status: 403 });
   }
@@ -158,7 +164,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     // puts the entry back in the owner's queue; otherwise a small entry could be saved and then
     // edited upwards without anyone being asked.
     if (!user.isOwner && typeof data.amountInr === "number" && data.amountInr !== e.amountInr) {
-      const lim = await tx.appSetting.findUnique({ where: { key: "approvals" } }).catch(() => null);
+      const lim = await tx.appSetting.findUnique({ where: { key: "approvals" } });
       if (needsApproval(e.kind, data.amountInr, false, staffLimit(lim?.data))) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         data.details = { ...(data.details as any), approval: "pending" } as any;

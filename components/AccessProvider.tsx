@@ -21,7 +21,7 @@ interface AccessCtx {
   mask: (k: HideKey, value: string) => string;
 }
 
-const KEY = "acc-perms-v1";
+
 const STRICT = effectivePerms(false, BUILTIN_PROFILES.find((p) => p.id === "counter")!.perms);
 
 function build(ready: boolean, isOwner: boolean, profileName: string, perms: Perms): AccessCtx {
@@ -35,43 +35,40 @@ function build(ready: boolean, isOwner: boolean, profileName: string, perms: Per
   };
 }
 
-const Ctx = createContext<AccessCtx>(build(false, true, "Owner", OWNER_PERMS));
+const Ctx = createContext<AccessCtx>(build(false, false, "", STRICT));
 export const useAccess = () => useContext(Ctx);
 
 export default function AccessProvider({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sessionOwner = (session?.user as any)?.role === "OWNER";
-  const [live, setLive] = useState<{ isOwner: boolean; profileName: string; perms: Perms } | null>(null);
-  const [cached, setCached] = useState<Perms | null>(null);
+  const login = (session?.user as { username?: string } | undefined)?.username;
+  const [live, setLive] = useState<AccessCtx & { login: string } | null>(null);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (raw) setCached(JSON.parse(raw) as Perms);
-    } catch { /* storage can be blocked: fall back to the strict defaults */ }
-  }, []);
-
-  useEffect(() => {
-    if (status !== "authenticated") return;
+    if (status !== "authenticated" || !login || sessionOwner) { setLive(null); return; }
     let off = false;
-    fetch("/api/access/me", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => {
-        if (off || !j?.data) return;
-        setLive({ isOwner: !!j.data.isOwner, profileName: j.data.profileName || "Owner", perms: j.data.perms });
-        try { localStorage.setItem(KEY, JSON.stringify(j.data.perms)); } catch { /* ignore */ }
-      })
-      .catch(() => {});
-    return () => { off = true; };
-  }, [status]);
+    let revision = 0;
+    const refresh = async () => {
+      const id = ++revision;
+      try {
+        const r = await fetch("/api/access/me", { cache: "no-store" });
+        const j = r.ok ? await r.json() : null;
+        if (!off && revision === id) setLive(j?.data && !j.data.isOwner ? {
+          ...build(true, false, j.data.profileName, j.data.perms), login,
+        } : null);
+      } catch { if (!off && revision === id) setLive(null); }
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => { off = true; window.removeEventListener("focus", refresh); };
+  }, [status, login, sessionOwner]);
 
   const value = useMemo(() => {
-    if (live) return build(true, live.isOwner, live.profileName, live.perms);
-    if (sessionOwner) return build(false, true, "Owner", OWNER_PERMS);
-    // Staff before the answer arrives: last known profile on this device, else the strictest defaults.
-    return build(false, false, "", cached ? effectivePerms(false, cached) : STRICT);
-  }, [live, sessionOwner, cached]);
+    if (sessionOwner) return build(true, true, "Owner", OWNER_PERMS);
+    if (login && live?.login === login) return live;
+    return build(false, false, "", STRICT);
+  }, [live, sessionOwner, login]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

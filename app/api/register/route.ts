@@ -1,3 +1,5 @@
+import { gate, restricted, unavailable } from "@/lib/staffGate";
+import { parseCounterConfig } from "@/lib/counterConfig";
 import { billRows, checkRefund, postingLock } from "@/lib/posting";
 import { writeAudit } from "@/lib/auditServer";
 import { businessDate } from "@/lib/register";
@@ -7,7 +9,7 @@ import { prisma, safeDbCall } from "@/lib/db";
 import { getUser, isValidDate, loadConfig, loadDay, saveConfig } from "@/lib/registerServer";
 import { nextBillNo } from "@/lib/counterSeq";
 import { accessFor } from "@/lib/accessServer";
-import { BUILTIN_PROFILES, canFn, effectivePerms, kindToFn, visibleEntries, withoutCostRates } from "@/lib/access";
+import { kindToFn, visibleEntries, withoutCostRates } from "@/lib/access";
 import { ALL_KINDS, KIND_SIDE, allocateBill, channelToMode, learnItem, normalizeBillLines, normalizeFreshCrush, normalizeSplit, rateKey, type BillLine, type RegisterKind } from "@/lib/register";
 
 export const dynamic = "force-dynamic";
@@ -24,11 +26,17 @@ export async function GET(req: NextRequest) {
   if (user.isOwner) return NextResponse.json({ data: result.data });
   // Staff: what the profile hides (other users' entries, rates) is removed here, not on screen.
   const acc = await accessFor(user.username);
-  const perms = acc ? acc.perms : effectivePerms(false, BUILTIN_PROFILES[1].perms);
+  if (!acc) return unavailable();
+  if (!acc.active) return NextResponse.json({ error: "Login disabled." }, { status: 403 });
+  const perms = acc.perms;
   const data = result.data as { entries?: Array<Record<string, unknown>>; config?: { rates?: Record<string, number> } };
   if (Array.isArray(data.entries)) {
     const config = data.config ? { ...data.config, rates: withoutCostRates(data.config.rates, perms) } : data.config;
-    return NextResponse.json({ data: { ...data, config, entries: visibleEntries(data.entries, perms, user.name) } });
+    const entries = visibleEntries(data.entries, perms, user.name);
+    return NextResponse.json({ data: { ...data, config: { ...config, ...(perms.hide.totals ? { openings: {} } : {}) }, entries,
+      ...(perms.hide.totals ? { opening: { value: 0, source: "none" }, systemCashNow: 0, tallies: { AFTERNOON: null, NIGHT: null } } : {}),
+      ...(!perms.fn.jobwork ? { jobWork: [], jwEvents: [], jwUpiEvents: [], khaliKg: 0 } : {}),
+    } });
   }
   return NextResponse.json({ data: result.data });
 }
@@ -49,22 +57,16 @@ export async function POST(req: NextRequest) {
   if (body.replaces !== undefined && (!replaces || kind !== "SALE" || body.counterBill !== true)) {
     return NextResponse.json({ error: "Invalid bill replacement." }, { status: 400 });
   }
+  if (!ALL_KINDS.includes(kind)) {
+    return NextResponse.json({ error: "Unknown entry type" }, { status: 400 });
+  }
+  const denied = await gate(user, [kindToFn(kind), ...(replaces ? ["correct" as const] : []), ...(kind === "SALE_RETURN" ? ["refund" as const] : [])], replaces ? "cancel" : undefined);
+  if (denied) return denied;
   // an entry kept offline and sent again: already saved → answer with the saved one
   const clientId = typeof body.clientId === "string" && /^c[a-z0-9]{6,30}$/.test(body.clientId) ? body.clientId : null;
   if (clientId) {
     const dup = await safeDbCall(() => prisma.registerEntry.findFirst({ where: { details: { path: ["clientId"], equals: clientId } } }));
     if (dup.ok && dup.data) return NextResponse.json({ data: dup.data, duplicate: true }, { status: 200 });
-  }
-  if (!ALL_KINDS.includes(kind)) {
-    return NextResponse.json({ error: "Unknown entry type" }, { status: 400 });
-  }
-  if (!user.isOwner) {
-    const acc = await accessFor(user.username);
-    const perms = acc ? acc.perms : effectivePerms(false, BUILTIN_PROFILES[1].perms);
-    if (acc && !acc.active) return NextResponse.json({ error: "This login has been switched off." }, { status: 403 });
-    if (!canFn(perms, kindToFn(kind))) {
-      return NextResponse.json({ error: "Your profile cannot add this kind of entry." }, { status: 403 });
-    }
   }
   if (!isValidDate(body.date)) {
     return NextResponse.json({ error: "date=YYYY-MM-DD is required" }, { status: 400 });
@@ -138,7 +140,23 @@ export async function POST(req: NextRequest) {
   let pendingOk = false;
   if (!user.isOwner && (kind === "EXPENSE" || kind === "PAYMENT" || kind === "OWNER_DRAW")) {
     const lim = await safeDbCall(() => prisma.appSetting.findUnique({ where: { key: "approvals" } }));
-    pendingOk = needsApproval(kind, amount, false, staffLimit(lim.ok ? lim.data?.data : null));
+    if (!lim.ok) return unavailable();
+    pendingOk = needsApproval(kind, amount, false, staffLimit(lim.data?.data));
+  }
+
+  if (!user.isOwner && body.counterBill === true && kind === "SALE") {
+    const setting = await safeDbCall(() => prisma.appSetting.findUnique({ where: { key: "counter" } }));
+    if (!setting.ok) return unavailable();
+    const cfg = parseCounterConfig(setting.data?.data, []);
+    const credit = mode === "CREDIT" || (splitParts?.ok && splitParts.parts.some(p => p.channel === "CREDIT"));
+    if (credit && cfg.staffLocks.includes("udhaar")) return restricted(user, "Counter credit locked");
+    const gross = (billLines ?? [{ qty, rate }]).reduce((sum,l) => sum + Math.round(Number(l.qty) * Number(l.rate) * 100), 0);
+    const limit = cfg.staffLocks.includes("discount") ? 0 : cfg.staffDiscMaxPct;
+    // A permitted final round-off uses the same nearest-rupee rule as billSum.
+    const minimum = Math.round(gross * (1 - limit/100));
+    const charged = Math.round(amount * 100);
+    if (!Number.isFinite(gross) || gross <= 0 || (charged < minimum && charged !== Math.round(minimum / 100) * 100))
+      return restricted(user, "Counter rate or discount outside permitted range");
   }
 
   // Counter bills may carry a goods hand-over mark (given now / held until the money is checked).
@@ -244,6 +262,10 @@ export async function POST(req: NextRequest) {
           ).id;
       }
 
+      const logRefund = async (id: string) => {
+        if (kind === "SALE_RETURN") await writeAudit(tx, user, "CREATE", "RegisterEntry", id,
+          "Refund ₹" + amount + (returnOf ? " on bill #" + returnOf : " (unlinked)") + " · " + mode, null, { returnOf, amount, mode, notes });
+      };
       if (billLines) {
         const lines = billLines;
         const gid = `bl_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -286,6 +308,7 @@ export async function POST(req: NextRequest) {
             });
           })
         );
+        await logRefund(created[0].id);
         return created[0];
       }
 
@@ -328,7 +351,7 @@ export async function POST(req: NextRequest) {
         return rows[0];
       }
 
-      return tx.registerEntry.create({
+      const single = await tx.registerEntry.create({
         data: {
           date: body.date,
           kind,
@@ -349,6 +372,8 @@ export async function POST(req: NextRequest) {
           createdByName: user.name || null,
         },
       });
+      await logRefund(single.id);
+      return single;
     }, { timeout: 15000 });
   });
 

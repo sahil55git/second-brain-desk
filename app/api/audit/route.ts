@@ -15,6 +15,8 @@ export async function GET(req: NextRequest) {
   if (!g.ok) return NextResponse.json({ error: g.error }, { status: g.status });
 
   const q = req.nextUrl.searchParams;
+  const action = q.get("action")?.trim().slice(0, 30);
+  const by = q.get("by")?.trim().slice(0, 60);
   const entity = q.get("entity");
   const from = q.get("from");
   const to = q.get("to");
@@ -32,11 +34,11 @@ export async function GET(req: NextRequest) {
 
   const result = await safeDbCall(() =>
     prisma.auditLog.findMany({
-      where: { ...(entity ? { entity } : {}), ...(from || to ? { at } : {}) },
+      where: { ...(action ? { action } : {}), ...(by ? { by: { contains: by, mode: "insensitive" } } : {}), ...(entity ? { entity } : {}), ...(from || to ? { at } : {}) },
       orderBy: { at: "desc" },
-      take: limit,
+      take: limit + 1,
     })
   );
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
-  return NextResponse.json({ data: result.data });
+  return NextResponse.json({ data: result.data.slice(0, limit), more: result.data.length > limit });
 }

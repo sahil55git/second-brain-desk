@@ -567,7 +567,8 @@ export default function QuickRegister({ pos: startPos = false }: { pos?: boolean
       <button
         className={`qr-ent ${KIND_SIDE[e.kind]}${e.paymentMode === "CREDIT" ? " udhaar" : KIND_SIDE[e.kind] === "in" ? " paid" : ""}`}
         onClick={() => setEditing(e)}
-        title="Tap to edit or delete"
+        disabled={!acc.fn("correct") || (e.kind === "SALE_RETURN" && !acc.fn("refund"))}
+        title={acc.fn("correct") ? "Tap to edit or delete" : "Supervisor access required"}
       >
         <G e={KIND_ICON[e.kind]} /> <span className="m">{hm(e.createdAt)}</span>
         {(day?.proofs?.[e.id] || []).length > 0 && (
@@ -698,7 +699,8 @@ export default function QuickRegister({ pos: startPos = false }: { pos?: boolean
       window.history.replaceState(null, "", window.location.pathname);
       const all = [...(day.entries || [])].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
       const mine = all.find((x) => !x.createdByName || x.createdByName === session?.user?.name) || all[0];
-      if (mine) setEditing(mine);
+      if (!acc.fn("correct") || (mine?.kind === "SALE_RETURN" && !acc.fn("refund"))) toast("Supervisor access required");
+      else if (mine) setEditing(mine);
       else toast("No entries today yet");
       return;
     }
