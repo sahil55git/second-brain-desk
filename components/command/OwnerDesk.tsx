@@ -46,9 +46,9 @@ export default function OwnerDesk() {
   const f=view?.facts;
   const copyText=view?[view.brief,...view.local.map(q=>q.oil+" delivered Bidar "+rs(q.rate)+"/kg · "+q.date),
     ...view.market.quotes.map(q=>q.name+" "+q.value+" "+q.unit+" · "+q.date+" "+q.basis+" "+q.source),
-    ...view.market.signals.map(s=>s.date+" · "+s.summary+" "+s.source)].join("\n"):"";
+    ...view.market.signals.map(s=>s.status+" "+s.date+" · "+s.summary+" "+s.source)].join("\n"):"";
   return <>
-    <div className="owner">
+    <div className="owner" style={ops?{paddingBottom:0}:undefined}>
       <header><div><small>MAHADEV TRADERS  /  BIDAR</small><h1>Owner desk</h1></div>
         <nav><a href="/">⌂ Home</a><button onClick={()=>setOps(!ops)}>{ops?"◀ Daily brief":"▦ Operations"}</button>
         {!ops && <button disabled={busy} onClick={()=>void load()}>↻ {busy?"Working…":"Refresh"}</button>}</nav></header>
@@ -76,12 +76,12 @@ export default function OwnerDesk() {
         <section><h2>Largest open balances</h2>{view.collections.map(r=><a key={r.name} href="/insights#udhaar" className="oRow"><b>{r.name} · {rs(r.balance)}</b> Last activity {r.last} ↗</a>)}
           {!view.collections.length && "No outstanding balances."}</section>
         </div><div>
-        <section><h2>Oil stock · physical counts</h2><p className="hint">Cover uses today's count and average reported sales on recorded days in the previous 14 days. Missing counts or sales leave cover blank.</p>
+        <section><h2>Oil stock · physical counts</h2><p className="hint">Cover uses today’s count and average reported sales on recorded days in the previous 14 days. Missing counts or sales leave cover blank.</p>
           {f.stock.map(s=><div key={s.name} className="oRow"><b>{s.name} · {s.kg===null?"Uncounted":s.kg+" kg"} {s.days!==null?"· "+s.days+"d cover":""}</b>
           <small>{s.date||"No tally"} {s.date && s.date!==f.today?"· historical":""} {s.perDay!==null?"· "+s.perDay+" kg/day ("+s.observations+" days)":""}</small></div>)}
         </section>
         {view.marketOn && <>
-          <section><h2>Delivered Bidar · ₹/kg</h2><p className="hint">Enter a broker's all-in delivered oil rate. Saving replaces the displayed quote for that oil.</p>
+          <section><h2>Delivered Bidar · ₹/kg</h2><p className="hint">Enter a broker’s all-in delivered oil rate. Saving replaces the displayed quote for that oil.</p>
             <form onSubmit={e=>{e.preventDefault();void load({action:"quote",oil,rate:Number(rate),date:date||f.today});}}>
               <select aria-label="Oil" value={oil} onChange={e=>setOil(e.target.value)}>{oils.map(o=><option key={o}>{o}</option>)}</select>
               <input aria-label="Delivered rate" required type="number" min="0.01" step="0.01" placeholder="₹/kg" value={rate} onChange={e=>setRate(e.target.value)}/>
@@ -94,7 +94,7 @@ export default function OwnerDesk() {
             {!f.seed.length && <p>No seed rates available.</p>}
             {f.seed.map(s=><div className="oRow" key={s.commodity}><b>{s.commodity} · {rs(s.rupeesPerQuintal)}</b>
               <small>{s.date}{s.date!==f.today?" · historical":""} · {s.markets} observations {s.average30!==null?"· 30d avg "+rs(s.average30):""}</small></div>)}</section>
-          <section><h2>Oil market intelligence</h2><p className="hint">Import a Mahadev Oil Intelligence JSON snapshot. This replaces the previous import with valid dated quotes and source-linked confirmed notes only. Indications exclude local delivery unless specified.</p>
+          <section><h2>Oil market intelligence</h2><p className="hint">Import a Mahadev Oil Intelligence JSON snapshot. This replaces the previous import with valid dated quotes and source-linked confirmed notes or unexpired forecasts. Indications exclude local delivery unless specified.</p>
           <input aria-label="Import market snapshot" type="file" accept=".json" disabled={busy} onChange={async e=>{
             const file=e.target.files?.[0]; e.target.value="";
             if(!file)return;
@@ -102,7 +102,7 @@ export default function OwnerDesk() {
             try {await load({action:"import",snapshot:JSON.parse(await file.text())});}catch{setNotice("Invalid JSON snapshot.");}
           }}/>
           {!view.market.signals.length && <p>No sourced weather, supply or sentiment notes imported.</p>}
-          {view.market.signals.map((s,i)=><a key={i} href={s.source} className="oRow" target="_blank" rel="noreferrer"><b>{s.category} · {s.date} ↗</b> {s.summary}</a>)}
+          {view.market.signals.map((s,i)=><a key={i} href={s.source} className="oRow" target="_blank" rel="noreferrer"><b>{s.category} · {s.status} · {s.date} ↗</b> {s.summary}</a>)}
           {view.market.quotes.map((q,i)=><a key={i} href={q.source} className="oRow" target="_blank" rel="noreferrer"><b>{q.name} · {q.value} {q.unit}</b><small>{q.date} ↗ · {q.label} · {q.basis}</small></a>)}</section>
         </>}
         </div></div>

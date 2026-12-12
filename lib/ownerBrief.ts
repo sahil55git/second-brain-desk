@@ -1,4 +1,4 @@
-import { attentionList, cashReport, salesReport, udhaarReport, expenseReport, type BizData } from "./bizReports";
+import { attentionList, cashReport, salesReport, udhaarReport, expenseReport, jobWorkReport, type BizData } from "./bizReports";
 import { businessDate, postedEntries } from "./register";
 import { STOCK_PRODUCTS, type StockProductEntry } from "./calculations";
 import { mandiSignals, COMMODITIES, type MandiRow } from "./mandi";
@@ -20,8 +20,8 @@ export function marketSnapshot(input: unknown, today: string) {
     return [{ name: clean(q.name), unit: clean(q.unit), value: q.value, date: q.date, source: q.source, basis: clean(q.basis), label: clean(q.label) }];
   });
   const signals = records(raw?.intelligence?.signals).flatMap(s => {
-    if (s.status !== "confirmed" || !dated(s.sourceDate,today) || !link(s.sourceUrl) || !clean(s.summary)) return [];
-    return [{ category: clean(s.category), title: clean(s.title), summary: clean(s.summary), date: s.sourceDate, source: s.sourceUrl }];
+    if ((s.status !== "confirmed" && !(s.status==="forecast" && dated(s.validUntil,"9999-12-31") && s.validUntil>=today)) || !dated(s.sourceDate,today) || !link(s.sourceUrl) || !clean(s.summary)) return [];
+    return [{ status: clean(s.status), validUntil:clean(s.validUntil), category: clean(s.category), title: clean(s.title), summary: clean(s.summary), date: s.sourceDate, source: s.sourceUrl }];
   });
   return { quotes, signals };
 }
@@ -59,12 +59,15 @@ export function ownerBrief(data: BizData, today: string, rows: MandiRow[], now =
   const alerts = attentionList(d,today,now).filter(a=>a.severity!=="info");
   const seed = mandiSignals(rows.filter(r=>COMMODITIES.includes(r.commodity) && dated(r.date,today) && r.modalQtl>0 && r.variety!=="manual"),COMMODITIES)
     .map(m=>({commodity:m.commodity,date:m.latestDate,rupeesPerQuintal:m.latest,average30:m.avg30,markets:m.markets}));
-  const facts = {today, netSales:sales.total, returns:sales.refundTotal, expenses, cashIn:cash.cashIn, cashOut:cash.cashOut, upiIn:cash.upiIn, latestCount:cash.counts[0]?.counter??null,
+  const jobs = jobWorkReport(d,span,now);
+  const facts = {today, counterGross:sales.counterTotal, invoiceGross:sales.invoiceTotal, jobIntakes:jobs.intakes, seedKg:jobs.seedKg, overdueJobs:jobs.overdue, netSales:sales.total, returns:sales.refundTotal, expenses, cashIn:cash.cashIn, cashOut:cash.cashOut, upiIn:cash.upiIn, latestCount:cash.counts[0]?.counter??null,
     systemAtCount:cash.counts[0]?.system??null, cashFlags:cash.mismatches, outstanding:debt.outstanding, heldLines:held.length,
     heldValue:Math.round(held.reduce((n,e)=>n+e.amountInr,0)*100)/100, lastSeven:week.total, previousSeven:prior.total,
     stock, seed, critical:alerts.filter(a=>a.severity==="critical").length, cautions:alerts.filter(a=>a.severity==="caution").length};
   const brief = [
     today+" · Posted sales "+rupees(sales.total)+" after "+rupees(sales.refundTotal)+" returns. Expenses and payments "+rupees(expenses)+".",
+    "Counter "+rupees(sales.counterTotal)+" + GST invoices "+rupees(sales.invoiceTotal)+" before returns. Check for duplicate entries across books.",
+    "Job work · "+jobs.intakes+" intakes, "+jobs.seedKg+" kg today. "+jobs.overdue+" overdue settlements overall.",
     "Register cash in "+rupees(cash.cashIn)+", out "+rupees(cash.cashOut)+". "+(cash.counts.length?cash.mismatches+" flagged counts.":"Cash count missing."),
     held.length?held.length+" sale lines awaiting payment or confirmation ("+rupees(facts.heldValue)+"). Check before release.":"",
     "Udhaar outstanding "+rupees(debt.outstanding)+". "+facts.critical+" critical alerts and "+facts.cautions+" cautions.",
