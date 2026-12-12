@@ -13,6 +13,7 @@ import {
   CanKey,
   STANDARD_RATE,
   defaultPaySplit,
+  advanceIsGiven,
   expectedSettlementWithRate,
 } from "@/lib/calculations";
 import AiTerminal from "@/components/AiTerminal";
@@ -81,6 +82,8 @@ export default function JobWorkDesk({
   const [vehicleNo, setVehicleNo] = useState("");
   const [seedKg, setSeedKg] = useState<string>("");
   const [cakeOwnership, setCakeOwnership] = useState<"SHOP" | "CUSTOMER">("SHOP");
+  const [advanceOut, setAdvanceOut] = useState(true);
+  const advanceGiven = cakeOwnership === "SHOP" || advanceOut;
   const [advanceCustomerInr, setAdvanceCustomerInr] = useState<string>("0");
   const [advanceAutoInr, setAdvanceAutoInr] = useState<string>("0");
   const [cans, setCans] = useState<Record<CanKey, number>>(emptyCans);
@@ -120,13 +123,14 @@ export default function JobWorkDesk({
       {
         seedKg: seedKgNum,
         cakeOwnership,
+        advanceGiven,
         advanceCustomerInr: advCustomerNum,
         advanceAutoInr: advAutoNum,
         cans: cansForCalc,
       },
       STANDARD_RATE[cakeOwnership]
     );
-  }, [seedKgNum, cakeOwnership, advCustomerNum, advAutoNum, cansForCalc]);
+  }, [seedKgNum, cakeOwnership, advanceGiven, advCustomerNum, advAutoNum, cansForCalc]);
 
   // Measured cake where a day's output was recorded, the old 78% estimate otherwise.
   const khali = useMemo(() => khaliStock(entries, outputs), [entries, outputs]);
@@ -200,6 +204,7 @@ export default function JobWorkDesk({
           vehicleNo: vehicleNo || null,
           seedKg: seedKgNum,
           cakeOwnership,
+          advanceGiven,
           advanceCustomerInr: advCustomerNum,
           advanceAutoInr: advAutoNum,
           cans: cansForCalc,
@@ -214,6 +219,7 @@ export default function JobWorkDesk({
         setVehicleNo("");
         setSeedKg("");
         setCakeOwnership("SHOP");
+        setAdvanceOut(true);
         setAdvanceCustomerInr("0");
         setAdvanceAutoInr("0");
         setCans(emptyCans);
@@ -379,9 +385,18 @@ export default function JobWorkDesk({
               </label>
             </div>
           </div>
+          {cakeOwnership === "CUSTOMER" && (
+            <label className="block">
+              ↔ Advance direction / ಮುಂಗಡ
+              <select className="block w-full rounded border p-2 bg-transparent" value={advanceOut ? "out" : "in"} onChange={e => setAdvanceOut(e.target.value === "out")}>
+                <option value="out">↗ Shop paid out / ಕೊಟ್ಟದ್ದು</option>
+                <option value="in">↙ Shop received / ಪಡೆದದ್ದು</option>
+              </select>
+            </label>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block mb-1 opacity-70">Advance to customer (₹)</label>
+              <label className="block mb-1 opacity-70">{advanceGiven ? "Advance to customer" : "Advance from customer"} (₹)</label>
               <input
                 type="number"
                 min="0"
@@ -391,7 +406,7 @@ export default function JobWorkDesk({
               />
             </div>
             <div>
-              <label className="block mb-1 opacity-70">Advance to auto (₹)</label>
+              <label className="block mb-1 opacity-70">{advanceGiven ? "Advance to auto" : "Advance from auto"} (₹)</label>
               <input
                 type="number"
                 min="0"
@@ -561,7 +576,7 @@ export default function JobWorkDesk({
                                 party: entry.customer,
                                 rows: [
                                   { name: "Seed received for crushing", detail: `Cake: ${entry.cakeOwnership === "SHOP" ? "shop keeps" : "customer takes"}${entry.vehicleNo ? ` · Vehicle ${entry.vehicleNo}` : ""}`, amount: `${entry.seedKg} kg` },
-                                  ...(entry.advanceCustomerInr > 0 ? [{ name: "Advance paid by customer", amount: rupees(entry.advanceCustomerInr) }] : []),
+                                  ...(entry.advanceCustomerInr > 0 ? [{ name: entry.cakeOwnership === "SHOP" || advanceIsGiven(entry) ? "Advance to customer" : "Advance paid by customer", amount: rupees(entry.advanceCustomerInr) }] : []),
                                   ...(cansCharge > 0 ? [{ name: "Cans", amount: rupees(cansCharge) }] : []),
                                 ],
                                 totals: entry.settled ? [{ label: "SETTLED", value: rupees(entry.settlementAmountInr ?? 0), strong: true }] : [{ label: "DUE (estimate)", value: rupees(due), strong: true }],

@@ -3,7 +3,7 @@
 // from the register (no RegisterEntry rows, no effect on sales / stock / GST /
 // party balances). They only change the cash the tally EXPECTS in the counter,
 // and show how much of each line is still missing from the app.
-import { entryChannel, type CashEvent, type RegisterEntryLike } from "./register";
+import { entryChannel, postedEntries, type CashEvent, type RegisterEntryLike } from "./register";
 
 export const MEMO_LINES = ["SALE", "PURCHASE", "EXPENSE", "JOBWORK", "UDHAAR", "SALARY"] as const;
 export type MemoLine = (typeof MEMO_LINES)[number];
@@ -50,7 +50,7 @@ export function lineOfKind(kind: string): MemoLine | null {
 /** What the app (register + job-work) already holds, per memo line. */
 export function appLines(entries: RegisterEntryLike[], jwEvents: CashEvent[], uptoMs?: number): Record<MemoLine, AppLine> {
   const out = Object.fromEntries(MEMO_LINES.map((l) => [l, blank()])) as Record<MemoLine, AppLine>;
-  for (const e of entries) {
+  for (const e of postedEntries(entries)) {
     if (uptoMs !== undefined && +new Date(e.createdAt) > uptoMs) continue;
     const line = lineOfKind(e.kind);
     if (!line) continue;

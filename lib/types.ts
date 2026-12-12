@@ -9,6 +9,7 @@ export interface JobWorkIntakeDTO {
   vehicleNo: string | null;
   seedKg: number;
   cakeOwnership: CakeOwnership;
+  advanceGiven?: boolean | null;
   advanceCustomerInr: number;
   advanceAutoInr: number;
   cans: Record<string, { qty: number; rate: number }> | null;

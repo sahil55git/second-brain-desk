@@ -1,3 +1,4 @@
+import { advanceIsGiven } from "@/lib/calculations";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
@@ -89,6 +90,11 @@ export async function PATCH(
       const before = await tx.jobWorkIntake.findUnique({ where: { id: params.id } });
       if (!before) return { kind: "missing" as const };
       if (!collectionOnly) {
+        // Freeze the original direction before editing free text on a legacy intake.
+        if (before.advanceGiven == null) {
+          data.advanceGiven = before.cakeOwnership === "SHOP" || advanceIsGiven(before) ||
+            (!before.advanceCustomerInr && !before.advanceAutoInr);
+        }
         if (before.settled && !user.isOwner) return { kind: "paid" as const };
         if (!canEdit(user, businessDate(before.createdAt), today)) return { kind: "old" as const };
       }

@@ -9,6 +9,7 @@ import {
   normalizeConfig,
   openingFor,
   systemCash,
+  postedEntries,
   entryCashEffect,
   type CashEvent,
   type RegisterConfigData,
@@ -54,10 +55,11 @@ export async function saveConfig(cfg: RegisterConfigData) {
 }
 
 /** Register entries + job-work cash events for one business date. */
-export async function movementsFor(date: string) {
-  const { start, end } = dayRange(date);
+export async function movementsFor(date: string, until?: string) {
+  const { start } = dayRange(date);
+  const end = until ? dayRange(until).start : dayRange(date).end;
   const [entries, intakes] = await Promise.all([
-    prisma.registerEntry.findMany({ where: { date }, orderBy: { createdAt: "asc" } }),
+    prisma.registerEntry.findMany({ where: { date: until ? { gte: date, lt: until } : date }, orderBy: { createdAt: "asc" } }),
     prisma.jobWorkIntake.findMany({
       where: { OR: [{ createdAt: { gte: start, lt: end } }, { settledAt: { gte: start, lt: end } }] },
     }),
@@ -75,6 +77,7 @@ export async function movementsFor(date: string) {
         settledAt: j.settledAt,
         createdAt: j.createdAt,
         notes: j.notes,
+        advanceGiven: j.advanceGiven,
         settlementMode: j.settlementMode,
       })
     )
@@ -106,11 +109,11 @@ export async function computeOpening(date: string, cfg: RegisterConfigData) {
   let later = 0;
   const prev = closings[0];
   if (prev && typeof cfg.openings[date] !== "number") {
-    const m = await movementsFor(prev.date);
+    const m = await movementsFor(prev.date, date);
     const after = prev.createdAt.getTime();
     const asLike = m.entries as unknown as RegisterEntryLike[];
     later =
-      asLike.filter((x) => +new Date(x.createdAt) > after).reduce((a, x) => a + entryCashEffect(x), 0) +
+      postedEntries(asLike).filter((x) => (x.date && x.date > prev.date) || +new Date(x.createdAt) > after).reduce((a, x) => a + entryCashEffect(x), 0) +
       m.jwEvents.filter((ev) => ev.at > after).reduce((a, ev) => a + ev.amount, 0);
   }
   return openingFor(
