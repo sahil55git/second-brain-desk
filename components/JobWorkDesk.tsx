@@ -577,6 +577,7 @@ export default function JobWorkDesk({
                                 rows: [
                                   { name: "Seed received for crushing", detail: `Cake: ${entry.cakeOwnership === "SHOP" ? "shop keeps" : "customer takes"}${entry.vehicleNo ? ` · Vehicle ${entry.vehicleNo}` : ""}`, amount: `${entry.seedKg} kg` },
                                   ...(entry.advanceCustomerInr > 0 ? [{ name: entry.cakeOwnership === "SHOP" || advanceIsGiven(entry) ? "Advance to customer" : "Advance paid by customer", amount: rupees(entry.advanceCustomerInr) }] : []),
+                                  ...(entry.advanceAutoInr > 0 ? [{ name: entry.cakeOwnership === "SHOP" || advanceIsGiven(entry) ? "Advance to auto" : "Advance from auto", amount: rupees(entry.advanceAutoInr) }] : []),
                                   ...(cansCharge > 0 ? [{ name: "Cans", amount: rupees(cansCharge) }] : []),
                                 ],
                                 totals: entry.settled ? [{ label: "SETTLED", value: rupees(entry.settlementAmountInr ?? 0), strong: true }] : [{ label: "DUE (estimate)", value: rupees(due), strong: true }],

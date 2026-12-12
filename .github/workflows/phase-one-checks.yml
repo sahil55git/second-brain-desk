@@ -1,12 +1,13 @@
 name: Phase one verification
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
 permissions:
   contents: read
 jobs:
   checks:
-    if: github.head_ref == 'codex/phase-one-cash-controls'
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'codex/phase-one-cash-controls'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
