@@ -17,8 +17,8 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   const ids: string[] = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === "string").slice(0, 40) : [];
   const action = body.action;
-  const credit = action === "settle" && Array.isArray(body.parts) && body.parts.some((p: {mode?:string;amount?:unknown}) => p?.mode === "CREDIT" && Number(p.amount) > 0);
-  const denied = await gate(user, ["sale", action === "details" ? "correct" : "cashier"], action === "details" ? "cancel" : credit ? "udhaar" : undefined);
+  const settlingCredit = action === "settle" && Array.isArray(body.parts) && body.parts.some((p: {mode?:string;amount?:unknown}) => p?.mode === "CREDIT" && Number(p.amount) > 0);
+  const denied = await gate(user, ["sale", action === "details" ? "correct" : "cashier"], action === "details" ? "cancel" : settlingCredit ? "udhaar" : undefined);
   if (denied) return denied;
   if (!ids.length || !["handover", "upiOk", "cashOk", "paidLater", "settle", "details", "keep"].includes(action)) return NextResponse.json({ error: "Nothing to do." }, { status: 400 });
   const mode: "CASH" | "UPI" = body.mode === "UPI" ? "UPI" : "CASH";

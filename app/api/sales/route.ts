@@ -1,3 +1,6 @@
+import { gate, restricted, unavailable } from "@/lib/staffGate";
+import { getUser } from "@/lib/registerServer";
+import { parseCounterConfig } from "@/lib/counterConfig";
 // Sales invoicing (erp-architecture-plan.md, Phase 2). GST is computed
 // server-side (never trusted from the client) and the invoice number is
 // allocated by atomically incrementing BusinessSettings.invoiceCounter
@@ -45,6 +48,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const denied = await gate(user, ["sale"]);
+  if (denied) return denied;
   const body = await req.json();
   const { partyId, date, paymentMode, notes } = body;
   const rawLines: IncomingLine[] = Array.isArray(body.lineItems) ? body.lineItems : [];
@@ -65,6 +72,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (!user.isOwner) {
+    const setting = await safeDbCall(() => prisma.appSetting.findUnique({ where: { key: "counter" } }));
+    if (!setting.ok) return unavailable();
+    const cfg = parseCounterConfig(setting.data?.data, []);
+    const cap = cfg.staffLocks.includes("discount") ? 0 : cfg.staffDiscMaxPct;
+    if (cleanLines.some(l => clampDiscount(l.discountPct) > cap)) return restricted(user, "Invoice discount over limit");
+    if (normalizeMode(paymentMode, "CASH") === "CREDIT" && cfg.staffLocks.includes("udhaar")) return restricted(user, "Invoice credit locked");
+  }
   const result = await safeDbCall(() =>
     prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       // Load party (for state) and settings (for business state + numbering).

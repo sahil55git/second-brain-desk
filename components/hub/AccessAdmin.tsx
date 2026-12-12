@@ -160,9 +160,10 @@ export default function AccessAdmin() {
               </span>
             </div>
             <Group title="Pages they can open" group="pg" defs={PAGE_DEFS.filter((d) => d.key !== "settings")} hint="Settings is always the owner's alone." />
-            <Group title="Quick Register functions" group="fn" defs={FN_DEFS} hint="Switched-off ones disappear from the buttons and are refused by the server." />
+            <Group title="Supervisor controls" group="fn" defs={FN_DEFS.filter(d => ["correct","refund","opening","cashier"].includes(d.key))} hint="Give cashiers the shared sales queue for collections. Reserve corrections, refunds and opening changes for trusted logins. Counter locks still apply." />
+            <Group title="Quick Register functions" group="fn" defs={FN_DEFS.filter(d => !["correct","refund","opening","cashier"].includes(d.key))} hint="Corrections also require the original entry permission. Opening changes require Count cash." />
             <Group title="Windows they see" group="win" defs={WIN_DEFS} />
-            <Group title="Data to hide" group="hide" defs={HIDE_DEFS} invert hint="Other users' entries and rates are removed on the server. Totals, profit and udhaar are hidden on screen." />
+            <Group title="Data to hide" group="hide" defs={HIDE_DEFS} invert hint="Shared cashiers can see team sales and returns. Other entries follow the visibility settings." />
           </>
         )}
       </section>

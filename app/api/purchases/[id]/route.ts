@@ -1,9 +1,11 @@
+import { accessFor } from "@/lib/accessServer";
+import { billsFor } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
 import { rupees, writeAudit } from "@/lib/auditServer";
 
-export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const result = await safeDbCall(() =>
     prisma.purchaseBill.findUnique({
       where: { id: params.id },
@@ -16,7 +18,12 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   if (!result.data) {
     return NextResponse.json({ error: "Bill not found" }, { status: 404 });
   }
-  return NextResponse.json({ data: result.data });
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  if (user.isOwner) return NextResponse.json({ data: result.data });
+  const a = await accessFor(user.username);
+  if (!a?.active) return NextResponse.json({ error: "Profile unavailable." }, { status: 403 });
+  return NextResponse.json({ data: billsFor([result.data], a.perms)[0] });
 }
 
 // Owner only. The whole bill (with its lines) goes to the audit log in the
