@@ -89,12 +89,11 @@ export async function POST(req: NextRequest) {
       const totals = computeTotals(gstInputs, treatment);
 
       // Allocate the next invoice number atomically.
-      const nextCounter = settings.invoiceCounter + 1;
-      await tx.businessSettings.update({
+      const sequence = await tx.businessSettings.update({
         where: { id: SETTINGS_ID },
-        data: { invoiceCounter: nextCounter },
+        data: { invoiceCounter: { increment: 1 } },
       });
-      const invoiceNo = formatInvoiceNo(settings.invoicePrefix, nextCounter);
+      const invoiceNo = formatInvoiceNo(sequence.invoicePrefix, sequence.invoiceCounter);
 
       return tx.salesInvoice.create({
         data: {

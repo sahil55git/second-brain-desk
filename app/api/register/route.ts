@@ -1,3 +1,6 @@
+import { billRows, checkRefund, postingLock } from "@/lib/posting";
+import { writeAudit } from "@/lib/auditServer";
+import { businessDate } from "@/lib/register";
 // Quick Register — GET the day bundle, POST a new entry.
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
@@ -42,8 +45,12 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}));
   const kind = body.kind as RegisterKind;
+  const replaces = typeof body.replaces === "string" ? body.replaces : "";
+  if (body.replaces !== undefined && (!replaces || kind !== "SALE" || body.counterBill !== true)) {
+    return NextResponse.json({ error: "Invalid bill replacement." }, { status: 400 });
+  }
   // an entry kept offline and sent again: already saved → answer with the saved one
-  const clientId = typeof body.clientId === "string" && /^c[a-z0-9]{6,24}$/.test(body.clientId) ? body.clientId : null;
+  const clientId = typeof body.clientId === "string" && /^c[a-z0-9]{6,30}$/.test(body.clientId) ? body.clientId : null;
   if (clientId) {
     const dup = await safeDbCall(() => prisma.registerEntry.findFirst({ where: { details: { path: ["clientId"], equals: clientId } } }));
     if (dup.ok && dup.data) return NextResponse.json({ data: dup.data, duplicate: true }, { status: 200 });
@@ -111,19 +118,7 @@ export async function POST(req: NextRequest) {
     if (body.paymentMode === "CREDIT" && !(typeof body.partyName === "string" && body.partyName.trim())) {
       return NextResponse.json({ error: "A return against udhaar needs the customer's name." }, { status: 400 });
     }
-    if (returnOf) {
-      const chk = await safeDbCall(async () => {
-        const first = await prisma.registerEntry.findFirst({ where: { kind: "SALE", details: { path: ["billNo"], equals: returnOf } } });
-        if (!first) return { bad: `Bill ${returnOf} was not found.` };
-        const d0 = (first.details && typeof first.details === "object" ? first.details : {}) as { split?: { total?: number } };
-        const billTotal = Number(d0.split?.total) > 0 ? Number(d0.split!.total) : first.amountInr;
-        const prev = await prisma.registerEntry.aggregate({ _sum: { amountInr: true }, where: { kind: "SALE_RETURN", details: { path: ["returnOf"], equals: returnOf } } });
-        const left = Math.round((billTotal - (prev._sum?.amountInr || 0)) * 100) / 100;
-        return amount > left + 0.01 ? { bad: `Only ₹${Math.max(0, left)} of bill ${returnOf} is left to return.` } : { bad: "" };
-      });
-      if (!chk.ok) return NextResponse.json({ error: chk.error }, { status: 503 });
-      if (chk.data.bad) return NextResponse.json({ error: chk.data.bad }, { status: 400 });
-    }
+    if (body.returnOf != null && !returnOf) return NextResponse.json({ error: "Invalid bill number." }, { status: 400 });
   }
   // A sale taken fully on the owner's personal PhonePe: mode OTHER + channel tag.
   const ownerPhonePe = (kind === "SALE" || kind === "FRESH_CRUSH") && body.payChannel === "OWNER_PHONEPE";
@@ -155,6 +150,8 @@ export async function POST(req: NextRequest) {
   }
   // Counter bills may carry a goods hand-over mark (given now / held until the money is checked).
   const trackInit = body.counterBill === true && kind === "SALE" && (body.handover === "HELD" || body.handover === "GIVEN") ? { handover: body.handover as string, handedAt: body.handover === "GIVEN" ? new Date().toISOString() : undefined, ...(body.handover === "HELD" && body.cashWait === true ? { cashWait: true } : {}), ...(body.handover === "HELD" && body.cashWait === true && body.payPending === true ? { payPending: true } : {}) } : null;
+  let duplicate = false;
+  let conflict = "";
   const result = await safeDbCall(async () => {
     // Counter prices belong to the bill. The item setup controls the default prices.
     const rememberRate = body.counterBill !== true && kind !== "SALE_RETURN";
@@ -190,135 +187,178 @@ export async function POST(req: NextRequest) {
     }
     if (cfgChanged) await saveConfig(cfg);
 
-    // 2. Party library: link to the shared Party master (create if new) so
-    //    the name shows up for Sales / Purchase / Parties desks too.
-    let partyId: string | null = null;
-    if (partyName) {
-      const existing = await prisma.party.findFirst({
-        where: { name: { equals: partyName, mode: "insensitive" } },
-        select: { id: true },
+    return prisma.$transaction(async tx => {
+      if (clientId) {
+        await postingLock(tx, "register:" + clientId);
+        const prior = await tx.registerEntry.findFirst({ where: { details: { path: ["clientId"], equals: clientId } } });
+        if (prior) { duplicate = true; return prior; }
+        const claim = "register:" + clientId;
+        if (await tx.clientOp.findUnique({ where: { id: claim } })) {
+          conflict = "This entry was already processed and later removed. Refresh the register.";
+          throw new Error(conflict);
+        }
+        await tx.clientOp.create({ data: { id: claim, kind } });
+      }
+      if (returnOf) {
+        const requested = billLines ? billLines.map(l => ({ ...l, amountInr: l.amount })) :
+          [{ item, itemLabel, unit: qty > 0 ? unit || "kg" : null, qty: qty > 0 ? qty : null, amountInr: amount }];
+        conflict = await checkRefund(tx, returnOf, requested, partyName) || "";
+        if (conflict) throw new Error(conflict);
+      }
+      if (replaces) {
+        const old = await tx.registerEntry.findUnique({ where: { id: replaces } });
+        const meta = old?.details as {billNo?: number; track?: {paidLater?: unknown}} | null;
+        if (!old || old.kind !== "SALE" || !meta?.billNo || old.date !== body.date ||
+            (!user.isOwner && old.date !== businessDate(Date.now()))) {
+          conflict = "Original bill is missing or cannot be replaced on this date.";
+          throw new Error(conflict);
+        }
+        await postingLock(tx, "bill:" + meta.billNo);
+        const originals = await billRows(tx, old);
+        if (meta.track?.paidLater || !originals.some(r => r.id === old.id && r.updatedAt.getTime() === old.updatedAt.getTime()) ||
+            await tx.registerEntry.findFirst({ where: { kind: "SALE_RETURN", details: { path: ["returnOf"], equals: meta.billNo } } })) {
+          conflict = "Bill changed, has a return or has a linked collection. Refresh and check it first.";
+          throw new Error(conflict);
+        }
+        const removed = await tx.registerEntry.deleteMany({ where: { OR: originals.map(r => ({ id: r.id, updatedAt: r.updatedAt })) } });
+        if (removed.count !== originals.length) {
+          conflict = "The original bill changed. Refresh and try again.";
+          throw new Error(conflict);
+        }
+        await writeAudit(tx, user, "EDIT", "RegisterEntry", old.id, "Replaced counter bill #" + meta.billNo + " with #" + billNo, originals, { billNo });
+      }
+      // 2. Party library: link to the shared Party master (create if new) so
+      //    the name shows up for Sales / Purchase / Parties desks too.
+      let partyId: string | null = null;
+      if (partyName) {
+        const existing = await tx.party.findFirst({
+          where: { name: { equals: partyName, mode: "insensitive" } },
+          select: { id: true },
+        });
+        partyId =
+          existing?.id ||
+          (
+            await tx.party.create({
+              data: {
+                name: partyName,
+                type: side === "in" ? "CUSTOMER" : side === "out" ? "SUPPLIER" : "BOTH",
+                notes: "Added from Quick Register",
+              },
+              select: { id: true },
+            })
+          ).id;
+      }
+
+      if (billLines) {
+        const lines = billLines;
+        const gid = `bl_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+        const parts: { channel: string; amount: number }[] =
+          splitParts && splitParts.ok && splitParts.parts.length > 1
+            ? splitParts.parts
+            : [{ channel: ownerPhonePe ? "OWNER_PHONEPE" : mode, amount }];
+        const rows = allocateBill(lines, parts);
+        const n = rows.length;
+        const created = await Promise.all(
+          rows.map((r, idx) => {
+            const ln = lines[r.line];
+            return tx.registerEntry.create({
+              data: {
+                date: body.date,
+                kind,
+                item: ln.item,
+                itemLabel: ln.itemLabel,
+                // Quantity and rate on the first row of each item only.
+                qty: r.first ? ln.qty : null,
+                unit: ln.unit,
+                rateInr: r.first ? ln.rate : null,
+                amountInr: r.amount,
+                paymentMode: r.channel === "OWNER_PHONEPE" ? "OTHER" : (r.channel as (typeof MODES)[number]),
+                totalSale: false,
+                partyName,
+                partyId,
+                notes,
+                details: {
+                  ...(clientId && idx === 0 ? { clientId } : {}),
+                  ...(billNo && idx === 0 ? { billNo } : {}),
+                  ...(trackInit && idx === 0 ? { track: trackInit } : {}),
+                  ...(returnOf ? { returnOf } : {}),
+                  split: { id: gid, i: idx + 1, n, total: amount },
+                  bill: { line: r.line + 1, lines: lines.length },
+                  ...(r.channel === "OWNER_PHONEPE" ? { channel: "OWNER_PHONEPE" } : {}),
+                },
+                createdByName: user.name || null,
+              },
+            });
+          })
+        );
+        return created[0];
+      }
+
+      if (splitParts && splitParts.ok && splitParts.parts.length > 1) {
+        const gid = `sp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+        const n = splitParts.parts.length;
+        const rows = await Promise.all(
+          splitParts.parts.map((p, idx) =>
+            tx.registerEntry.create({
+              data: {
+                date: body.date,
+                kind,
+                item,
+                itemLabel,
+                // Quantity and rate go on the first row only, so stock and
+                // item reports never count the same oil twice.
+                qty: idx === 0 && !totalSale && Number.isFinite(qty) && qty > 0 ? qty : null,
+                unit: !totalSale && Number.isFinite(qty) && qty > 0 ? unit || "kg" : null,
+                rateInr: idx === 0 && !totalSale && Number.isFinite(rate) && rate > 0 ? rate : null,
+                amountInr: p.amount,
+                paymentMode: channelToMode(p.channel),
+                totalSale,
+                partyName,
+                partyId,
+                notes,
+                details: {
+                  // fresh-crush production numbers live on the first row only
+                  ...(idx === 0 && details ? details : {}),
+                  ...(clientId && idx === 0 ? { clientId } : {}),
+                  ...(billNo && idx === 0 ? { billNo } : {}),
+                  ...(trackInit && idx === 0 ? { track: trackInit } : {}),
+                  split: { id: gid, i: idx + 1, n, total: amount },
+                  ...(p.channel === "OWNER_PHONEPE" ? { channel: "OWNER_PHONEPE" } : {}),
+                },
+                createdByName: user.name || null,
+              },
+            })
+          )
+        );
+        return rows[0];
+      }
+
+      return tx.registerEntry.create({
+        data: {
+          date: body.date,
+          kind,
+          item,
+          itemLabel,
+          qty: !totalSale && Number.isFinite(qty) && qty > 0 ? qty : null,
+          unit: !totalSale && Number.isFinite(qty) && qty > 0 ? unit || "kg" : null,
+          rateInr: !totalSale && Number.isFinite(rate) && rate > 0 ? rate : null,
+          amountInr: amount,
+          paymentMode: mode,
+          totalSale,
+          drawKind: kind === "OWNER_DRAW" ? (body.drawKind === "full" ? "full" : "partial") : null,
+          partyName,
+          partyId,
+          notes,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          details: (((ownerPhonePe || clientId || pendingOk || billNo || returnOf || trackInit) ? { ...(details || linkDetails || {}), ...(returnOf ? { returnOf } : {}), ...(ownerPhonePe ? { channel: "OWNER_PHONEPE" } : {}), ...(clientId ? { clientId } : {}), ...(billNo ? { billNo } : {}), ...(trackInit ? { track: trackInit } : {}), ...(pendingOk ? { approval: "pending" } : {}) } : details || linkDetails) as any) ?? undefined,
+          createdByName: user.name || null,
+        },
       });
-      partyId =
-        existing?.id ||
-        (
-          await prisma.party.create({
-            data: {
-              name: partyName,
-              type: side === "in" ? "CUSTOMER" : side === "out" ? "SUPPLIER" : "BOTH",
-              notes: "Added from Quick Register",
-            },
-            select: { id: true },
-          })
-        ).id;
-    }
-
-    if (billLines) {
-      const lines = billLines;
-      const gid = `bl_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-      const parts: { channel: string; amount: number }[] =
-        splitParts && splitParts.ok && splitParts.parts.length > 1
-          ? splitParts.parts
-          : [{ channel: ownerPhonePe ? "OWNER_PHONEPE" : mode, amount }];
-      const rows = allocateBill(lines, parts);
-      const n = rows.length;
-      const created = await prisma.$transaction(
-        rows.map((r, idx) => {
-          const ln = lines[r.line];
-          return prisma.registerEntry.create({
-            data: {
-              date: body.date,
-              kind,
-              item: ln.item,
-              itemLabel: ln.itemLabel,
-              // Quantity and rate on the first row of each item only.
-              qty: r.first ? ln.qty : null,
-              unit: r.first ? ln.unit : null,
-              rateInr: r.first ? ln.rate : null,
-              amountInr: r.amount,
-              paymentMode: r.channel === "OWNER_PHONEPE" ? "OTHER" : (r.channel as (typeof MODES)[number]),
-              totalSale: false,
-              partyName,
-              partyId,
-              notes,
-              details: {
-                ...(clientId && idx === 0 ? { clientId } : {}),
-                ...(billNo && idx === 0 ? { billNo } : {}),
-                ...(trackInit && idx === 0 ? { track: trackInit } : {}),
-                ...(returnOf ? { returnOf } : {}),
-                split: { id: gid, i: idx + 1, n, total: amount },
-                bill: { line: r.line + 1, lines: lines.length },
-                ...(r.channel === "OWNER_PHONEPE" ? { channel: "OWNER_PHONEPE" } : {}),
-              },
-              createdByName: user.name || null,
-            },
-          });
-        })
-      );
-      return created[0];
-    }
-
-    if (splitParts && splitParts.ok && splitParts.parts.length > 1) {
-      const gid = `sp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-      const n = splitParts.parts.length;
-      const rows = await prisma.$transaction(
-        splitParts.parts.map((p, idx) =>
-          prisma.registerEntry.create({
-            data: {
-              date: body.date,
-              kind,
-              item,
-              itemLabel,
-              // Quantity and rate go on the first row only, so stock and
-              // item reports never count the same oil twice.
-              qty: idx === 0 && !totalSale && Number.isFinite(qty) && qty > 0 ? qty : null,
-              unit: idx === 0 && !totalSale && Number.isFinite(qty) && qty > 0 ? unit || "kg" : null,
-              rateInr: idx === 0 && !totalSale && Number.isFinite(rate) && rate > 0 ? rate : null,
-              amountInr: p.amount,
-              paymentMode: channelToMode(p.channel),
-              totalSale,
-              partyName,
-              partyId,
-              notes,
-              details: {
-                // fresh-crush production numbers live on the first row only
-                ...(idx === 0 && details ? details : {}),
-                ...(clientId && idx === 0 ? { clientId } : {}),
-                ...(billNo && idx === 0 ? { billNo } : {}),
-                ...(trackInit && idx === 0 ? { track: trackInit } : {}),
-                split: { id: gid, i: idx + 1, n, total: amount },
-                ...(p.channel === "OWNER_PHONEPE" ? { channel: "OWNER_PHONEPE" } : {}),
-              },
-              createdByName: user.name || null,
-            },
-          })
-        )
-      );
-      return rows[0];
-    }
-
-    return prisma.registerEntry.create({
-      data: {
-        date: body.date,
-        kind,
-        item,
-        itemLabel,
-        qty: !totalSale && Number.isFinite(qty) && qty > 0 ? qty : null,
-        unit: !totalSale && Number.isFinite(qty) && qty > 0 ? unit || "kg" : null,
-        rateInr: !totalSale && Number.isFinite(rate) && rate > 0 ? rate : null,
-        amountInr: amount,
-        paymentMode: mode,
-        totalSale,
-        drawKind: kind === "OWNER_DRAW" ? (body.drawKind === "full" ? "full" : "partial") : null,
-        partyName,
-        partyId,
-        notes,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        details: (((ownerPhonePe || clientId || pendingOk || billNo || returnOf || trackInit) ? { ...(details || linkDetails || {}), ...(returnOf ? { returnOf } : {}), ...(ownerPhonePe ? { channel: "OWNER_PHONEPE" } : {}), ...(clientId ? { clientId } : {}), ...(billNo ? { billNo } : {}), ...(trackInit ? { track: trackInit } : {}), ...(pendingOk ? { approval: "pending" } : {}) } : details || linkDetails) as any) ?? undefined,
-        createdByName: user.name || null,
-      },
-    });
+    }, { timeout: 15000 });
   });
 
+  if (!result.ok && conflict) return NextResponse.json({ error: conflict }, { status: 409 });
+  if (result.ok && duplicate) return NextResponse.json({ data: result.data, duplicate: true });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
   if (pendingOk) {
     // tell the owner on Telegram / Discord when linked; never fail the save over a message

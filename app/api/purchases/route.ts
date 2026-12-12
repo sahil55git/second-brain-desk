@@ -1,6 +1,7 @@
 // Purchase bills (erp-architecture-plan.md, Phase 2). Like Sales but the
 // bill number comes from the SUPPLIER (we don't allocate it), so there's no
 // counter to increment. GST is still computed server-side for our records.
+import { postingLock, supplierYear } from "@/lib/posting";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma, safeDbCall } from "@/lib/db";
@@ -54,7 +55,7 @@ export async function POST(req: NextRequest) {
   if (!billNo || typeof billNo !== "string" || !billNo.trim()) {
     return NextResponse.json({ error: "billNo is required" }, { status: 400 });
   }
-  if (!date || typeof date !== "string") {
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) {
     return NextResponse.json({ error: "date is required" }, { status: 400 });
   }
   const cleanLines = rawLines.filter(
@@ -71,6 +72,13 @@ export async function POST(req: NextRequest) {
     prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const party = await tx.party.findUnique({ where: { id: partyId } });
       if (!party) throw new Error("Party not found");
+
+      const period = supplierYear(date);
+      await postingLock(tx, "purchase:" + partyId + ":" + period.gte);
+      const candidate = await tx.purchaseBill.findFirst({ where: {
+        partyId, date: period, billNo: { equals: billNo.trim(), mode: "insensitive" },
+      }, select: { id: true } });
+      if (candidate) throw new Error("Duplicate supplier bill");
 
       let settings = await tx.businessSettings.findUnique({ where: { id: SETTINGS_ID } });
       if (!settings) {
@@ -127,6 +135,7 @@ export async function POST(req: NextRequest) {
   );
 
   if (!result.ok) {
+    if (result.error.includes("Duplicate supplier bill")) return NextResponse.json({ error: "This supplier bill number already exists for the financial year." }, { status: 409 });
     const status = result.error.includes("Party not found") ? 400 : 503;
     return NextResponse.json({ error: result.error }, { status });
   }

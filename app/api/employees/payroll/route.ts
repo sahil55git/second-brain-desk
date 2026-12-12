@@ -2,6 +2,7 @@
 // advance carried, net payable); POST posts it: one "salary earned" line and, when something is
 // payable, one "salary paid" line per person. Posting is once per person per month. Owner-only.
 // The advance comes off in full unless `advanceCutInr` says how much to take off this month.
+import { postingLock } from "@/lib/posting";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
@@ -84,6 +85,7 @@ export async function POST(req: NextRequest) {
       ].filter(Boolean);
       const again = await prisma.$transaction(async (tx) => {
         // checked again inside the transaction: two phones pressing "Post" together must not post twice
+        await postingLock(tx, "payroll:" + e.id + ":" + month);
         const dup = await tx.employeeEntry.findFirst({ where: { employeeId: e.id, month, type: "EARN", voidedAt: null }, select: { id: true } });
         if (dup) return true;
         await tx.employeeEntry.create({ data: { employeeId: e.id, date, month, type: "EARN", creditInr: earned, debitInr: 0, note: `${monthLabel(month)} salary, ${days} of ${MONTH_DAYS} days`, enteredBy: by } });
