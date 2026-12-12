@@ -52,7 +52,7 @@ export function ownerBrief(data: BizData, today: string, rows: MandiRow[], now =
       if (typeof cell?.today==="number" && (!date || c.date>date)) { kg=cell.today; date=c.date; }
       if (p.hasReportSale && c.date>=since && c.date<today && typeof cell?.reportSale==="number" && cell.reportSale>=0 && !salesByDay.has(c.date)) salesByDay.set(c.date,cell.reportSale);
     }
-    const avg = salesByDay.size ? [...salesByDay.values()].reduce((a,b)=>a+b,0)/salesByDay.size : null;
+    const avg = salesByDay.size ? Array.from(salesByDay.values()).reduce((a,b)=>a+b,0)/salesByDay.size : null;
     return {name:p.label,date,kg,observations:salesByDay.size,perDay:avg===null?null:Math.round(avg*100)/100,
       days:date===today && kg!==null && kg>=0 && avg && avg>0 ? Math.floor(kg/avg):null};
   });
