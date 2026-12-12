@@ -161,6 +161,7 @@ export default async function Home() {
           </a>
           {isOwner && (
             <>
+              <a href="/command" className="px-3 py-1.5 text-sm font-semibold rounded-md border border-black/10 dark:border-white/15">🛰️ Owner brief</a>
               <a href="/reports" className="px-3 py-1.5 text-sm font-semibold rounded-md border border-black/10 dark:border-white/15">
                 <span className="sb-emoji">📊 </span>Reports
               </a>

@@ -1,5 +1,5 @@
 // 🛰️ Owner command centre (/command): one live screen.
-import CommandCentre from "@/components/command/CommandCentre";
+import CommandCentre from "@/components/command/OwnerDesk";
 import "@/components/hub/hub.css";
 import "@/components/insights/insights.css";
 import { FeatureGate } from "@/lib/useFeatures";
