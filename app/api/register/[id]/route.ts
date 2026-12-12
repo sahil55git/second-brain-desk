@@ -164,7 +164,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     // puts the entry back in the owner's queue; otherwise a small entry could be saved and then
     // edited upwards without anyone being asked.
     if (!user.isOwner && typeof data.amountInr === "number" && data.amountInr !== e.amountInr) {
-      const lim = await tx.appSetting.findUnique({ where: { key: "approvals" } }).catch(() => null);
+      const lim = await tx.appSetting.findUnique({ where: { key: "approvals" } });
       if (needsApproval(e.kind, data.amountInr, false, staffLimit(lim?.data))) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         data.details = { ...(data.details as any), approval: "pending" } as any;

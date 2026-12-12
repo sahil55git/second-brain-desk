@@ -47,6 +47,8 @@ vi.mock("@/lib/db", () => {
     return copy(r);
   };
   const api = {
+    user: { findUnique: async () => db.user ? { ...db.user, active: true, profileKey: "manager" } : null },
+    accessProfile: { findMany: async () => [] },
     expense: {
       findUnique: async ({ where }: Row) => copy(find(db.expenses, where.id)),
       delete: async ({ where }: Row) => remove(db.expenses, where.id),
@@ -137,7 +139,7 @@ import { pagesForPath } from "@/lib/access";
 const TODAY = "2026-11-10";
 const YESTERDAY = "2026-11-09";
 const owner = { name: "Sahil", role: "OWNER", isOwner: true };
-const staff = { name: "Nilkant", role: "STAFF", isOwner: false };
+const staff = { username: "nilkant", name: "Nilkant", role: "STAFF", isOwner: false };
 
 const send = (method: string, body?: unknown) =>
   new Request("http://x/api", { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }) as never;

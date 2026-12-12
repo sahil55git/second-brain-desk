@@ -6,6 +6,9 @@ it("keeps ordinary cash collection separate from supervisor powers", () => {
   expect(counter.fn).toMatchObject({sale:true,cashier:true,refund:false,correct:false,opening:false});
   expect(pathAllowed(counter,"/mill")).toBe(false);
   expect(pathAllowed(counter,"/api/mill/operations")).toBe(false);
+  expect(pathAllowed(counter,"/register/cashier")).toBe(true);
+  expect(pathAllowed(normalizePerms({fn:{cashier:false}},counter),"/register/cashier")).toBe(false);
+  expect(pathAllowed(normalizePerms({fn:{jobwork:true}},counter),"/mill")).toBe(true);
   expect(pathAllowed(counter,"/settings")).toBe(false);
   expect(pathAllowed(counter,"/api/settings/app")).toBe(true);
   expect(normalizePerms({fn:{refund:true}},counter).fn).toMatchObject({refund:true,correct:false});

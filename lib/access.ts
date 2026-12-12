@@ -164,7 +164,7 @@ export function pagesForPath(pathname: string): PageKey[] | null {
   // Mill Counter Desk: barrel receiving at the mill. It uses the barrel records, so it needs what /barrels needs.
   if (under("/mill/counter")) return ["mfg", "stock"];
   // Mill Desk: the mill floor screen and its data (job-work tokens, our crushing runs)
-  if (under("/mill") || under("/api/mill")) return ["jobwork", "mfg"];
+  if (under("/mill") || under("/api/mill")) return ["jobwork", "mfg", "register"];
   // Item list: readable for anyone who bills or counts stock. Adding or changing an item is owner-only in the route itself.
   if (under("/api/items")) return ["register", "sales", "stock"];
   if (under("/api/purchases")) return ["register", "stock", "mfg"];
@@ -176,7 +176,14 @@ export function pagesForPath(pathname: string): PageKey[] | null {
 
 export function pathAllowed(p: Perms, pathname: string): boolean {
   const need = pagesForPath(pathname);
-  return !need || need.some((k) => canPage(p, k));
+  if (!need) return true;
+  // Register-only operators require an explicit job-work grant to open the mill.
+  if (need.includes("register") && need.includes("jobwork") && !need.includes("parties")) {
+    return need.some(k => k === "register" ? canPage(p,k) && canFn(p,"jobwork") : canPage(p,k));
+  }
+  if (/^\/register\/cashier(?:\/|$)/.test(pathname) && !(p.fn.sale && p.fn.cashier)) return false;
+  if (/^\/register\/counter(?:\/|$)/.test(pathname) && !p.fn.sale) return false;
+  return need.some(k => canPage(p,k));
 }
 
 export const MASK = "••••";
