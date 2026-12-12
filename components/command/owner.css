@@ -1,0 +1,21 @@
+.owner{max-width:1160px;margin:auto;padding:20px 14px 92px;line-height:1.55;font-size:15px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.owner header,.owner nav,.owner form{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.owner header{justify-content:space-between;margin-bottom:14px}
+.owner h1,.owner strong{display:block;font-size:clamp(20px,3vw,30px);font-weight:730;letter-spacing:-.035em}
+.owner h2{font-weight:700;font-size:18px;margin-bottom:8px}
+.owner small,.owner .hint,.owner [role=status]{display:block;opacity:.82;font-size:13px}
+.owner p{white-space:pre-line;margin:9px 0 14px}
+.owner button,.owner input,.owner select,.owner nav a{border:1px solid #849d9b70;border-radius:10px;min-height:44px;padding:8px 11px;max-width:100%;min-width:0;margin:3px 0}
+.owner input,.owner select{flex:1 1 125px;background:var(--bg,Canvas);color:inherit}
+.owner button{background:#127267;color:white;font-weight:600;margin-right:4px}
+.owner button:disabled{opacity:.55}
+.owner .oGrid,.owner .oTiles{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:14px}
+.owner .oTiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.owner section,.owner .oTiles a{padding:18px;border:1px solid #829d9d52;border-radius:17px;margin-bottom:14px;background:#63918b08}
+.owner .oTiles a{margin:0;font-size:13px}
+.owner .oLead{background:#0c3e40;color:#f3faf7}
+.owner .oLead small{color:#ffe1a6;font-weight:bold;letter-spacing:.08em}
+.owner .oRow{display:block;border-top:1px solid #829d9d40;padding:11px 0}
+.owner a:hover{ text-decoration:underline }
+.owner .warn{border-left:4px solid #df9131;padding-left:10px}
+@media(max-width:760px){.owner .oGrid{display:block}.owner .oTiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.owner .oTiles a{padding:12px}.owner section{padding:15px}}
