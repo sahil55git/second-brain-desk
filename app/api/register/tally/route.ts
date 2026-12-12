@@ -1,3 +1,4 @@
+import { gate } from "@/lib/staffGate";
 // Quick Register — save a cash count as a normal DailyClosing row.
 // Tally 1 = AFTERNOON, Tally 2 = NIGHT. System cash is computed HERE on the
 // server from the stored entries (never trusted from the browser), only
@@ -15,6 +16,8 @@ import { loadMemoView } from "@/lib/memoServer";
 export async function POST(req: NextRequest) {
   const user = await getUser(req);
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const denied = await gate(user, ["count"]);
+  if (denied) return denied;
 
   const body = await req.json().catch(() => ({}));
   const session = body.session === "NIGHT" ? "NIGHT" : body.session === "AFTERNOON" ? "AFTERNOON" : null;

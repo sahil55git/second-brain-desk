@@ -1,3 +1,4 @@
+import { writeAudit } from "@/lib/auditServer";
 // Users (Owner only): list them and add a new login with an access profile.
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
@@ -33,7 +34,12 @@ export async function POST(req: NextRequest) {
   if (!exists.ok) return NextResponse.json({ error: exists.error }, { status: 503 });
   if (exists.data) return NextResponse.json({ error: "That login name is taken." }, { status: 409 });
   const passwordHash = await bcrypt.hash(password, 10);
-  const r = await safeDbCall(() => prisma.user.create({ data: { username, name, passwordHash, role: "STAFF", active: true, profileKey }, select: { id: true, username: true, name: true, role: true, active: true, profileKey: true } }));
+  const r = await safeDbCall(() => prisma.$transaction(async tx => {
+    const saved = await tx.user.create({ data: { username, name, passwordHash, role: "STAFF", active: true, profileKey }, select: { id: true, username: true, name: true, role: true, active: true, profileKey: true } });
+    await writeAudit(tx, { name: auth.username, isOwner: true }, "CREATE", "StaffAccess", saved.id,
+      "Created staff login " + saved.username + " · " + saved.profileKey, null, saved);
+    return saved;
+  }));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ data: r.data }, { status: 201 });
 }

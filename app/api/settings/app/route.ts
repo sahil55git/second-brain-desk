@@ -1,3 +1,4 @@
+import { writeAudit } from "@/lib/auditServer";
 // Shared settings by key: GET ?key=… (owner; "shop" and "rates" for every signed-in user, so bills
 // can show the UPI QR and card rates), PUT { key, data } (owner).
 import { NextRequest, NextResponse } from "next/server";
@@ -32,7 +33,18 @@ export async function PUT(req: NextRequest) {
     const bad = shopProblem(data);
     if (bad) return NextResponse.json({ error: bad }, { status: 400 });
   }
-  const r = await safeDbCall(() => prisma.appSetting.upsert({ where: { key }, create: { key, data, updatedBy: user.username }, update: { data, updatedBy: user.username } }));
+  const r = await safeDbCall(() => prisma.$transaction(async tx => {
+    const before = await tx.appSetting.findUnique({ where: { key } });
+    const saved = await tx.appSetting.upsert({ where: { key }, create: { key, data, updatedBy: user.username }, update: { data, updatedBy: user.username } });
+    if (["counter", "counterLayout", "approvals"].includes(key)) {
+      const controls = (x: unknown) => {
+        const v = (x || {}) as Record<string, unknown>;
+        return { staffLocks: v.staffLocks, staffDiscMaxPct: v.staffDiscMaxPct, staffExpenseLimitInr: v.staffExpenseLimitInr };
+      };
+      await writeAudit(tx, user, "EDIT", "CounterControls", key, "Updated " + key, controls(before?.data), controls(saved.data));
+    }
+    return saved;
+  }));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ ok: true });
 }

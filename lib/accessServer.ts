@@ -10,8 +10,9 @@ import {
 type Row = { id: string; name: string; who: string; perms: unknown };
 
 /** Built-in profiles with any saved edits, then the custom ones. Falls back to the built-ins when the database is unreachable. */
-export async function loadProfiles(): Promise<ProfileDef[]> {
+export async function loadProfiles(strict = false): Promise<ProfileDef[]> {
   const r = await safeDbCall(() => prisma.accessProfile.findMany({ orderBy: { createdAt: "asc" } }));
+  if (strict && !r.ok) throw new Error("Profiles unavailable");
   const rows: Row[] = r.ok ? (r.data as Row[]) : [];
   const byId = new Map(rows.map((x) => [x.id, x]));
   const out: ProfileDef[] = BUILTIN_PROFILES.map((b) => {
@@ -45,8 +46,9 @@ export async function accessFor(username: string): Promise<UserAccess | null> {
   const user = u.data as { username: string; name: string; role: string; active: boolean; profileKey: string | null };
   const isOwner = user.role === "OWNER";
   const key = isOwner ? "owner" : user.profileKey || LEGACY_STAFF_PROFILE;
-  const profiles = await loadProfiles();
-  const prof = profiles.find((p) => p.id === key) || profiles.find((p) => p.id === LEGACY_STAFF_PROFILE)!;
+  const profiles = await loadProfiles(true).catch(() => null);
+  const prof = profiles?.find((p) => p.id === key);
+  if (!prof || (!isOwner && prof.id === "owner")) return null;
   return {
     username: user.username, name: user.name, role: user.role, isOwner, active: user.active,
     profileKey: prof.id, profileName: prof.name, perms: effectivePerms(isOwner, prof.perms),

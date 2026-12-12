@@ -162,7 +162,7 @@ const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { time
 export default function CounterApp() {
   useKeepAwake();
   const { connected, selectedReading: reading, bt } = useScale();
-  const { isOwner } = useAccess();
+  const { isOwner, fn: hasPermission } = useAccess();
   const shop = useShop();
   const [lang, setLang] = useState<Lang>("en");
   // Screen size: Auto fits the device (phone stacks, tablet splits, big monitors zoom up); the A± button nudges it
@@ -351,7 +351,7 @@ export default function CounterApp() {
   // ---- set-up: item keys (PLU, names, units, rates) and staff locks
   const catalog = useMemo(() => (day ? itemsFor("SALE", day.config) : []), [day]);
   const cfg: CounterConfig = useMemo(() => parseCounterConfig(cfgRaw, catalog), [cfgRaw, catalog]);
-  const can = (lock: StaffLock) => allowed(cfg, isOwner, lock);
+  const can = (lock: StaffLock) => allowed(cfg, isOwner, lock) && (lock !== "cancel" || hasPermission("correct"));
   const rateOf = (ci: CounterItem) => ci.rate || (day && !ci.key.startsWith("new:") ? day.config.rates[rateKey("SALE", ci.key)] ?? 0 : 0);
   const nameOf = (ci: CounterItem) => (lang === "kn" && ci.kn ? ci.kn : ci.en);
   const tiles = cfg.items.filter((i) => !i.hidden && (!q.trim() || `${i.plu} ${i.en} ${i.kn}`.toLowerCase().includes(q.trim().toLowerCase())));
@@ -658,6 +658,7 @@ export default function CounterApp() {
 
   // ---- returns: goods back, money (or udhaar) back
   const openReturn = async (b: SavedBill) => {
+    if (!hasPermission("refund")) return setMsg({ ok: false, text: k("Ask the supervisor for a refund.", "ವಾಪಸಿಗೆ ಮೇಲ್ವಿಚಾರಕರನ್ನು ಕೇಳಿ.") });
     setBErr("");
     let prior: ReturnedSoFar | undefined;
     try {
@@ -1130,7 +1131,7 @@ export default function CounterApp() {
       openPad({ kind: "discount" });
       return;
     }
-    if (!show.bills || (cmd.action === "cancel" && !can("cancel")) || (cmd.action === "all" && hiddenBillView.payAll)) {
+    if (!show.bills || (cmd.action === "return" && !hasPermission("refund")) || (cmd.action === "cancel" && !can("cancel")) || (cmd.action === "all" && hiddenBillView.payAll)) {
       return k("This action is unavailable on this desk.", "ಈ ಕಾರ್ಯ ಇಲ್ಲಿ ಲಭ್ಯವಿಲ್ಲ.");
     }
     const fresh = await loadBills({ from: date, to: date });
@@ -1756,7 +1757,7 @@ export default function CounterApp() {
                       <button type="button" onClick={() => setRcpt({ doc: billDoc(b), auto: true })} aria-label={k("Re-print", "ಮತ್ತೆ ಮುದ್ರಿಸಿ")}>🖨️</button>
                       <button type="button" onClick={() => shareWhatsapp(billDoc(b), b.party)} aria-label="WhatsApp">💬</button>
                       <button type="button" onClick={() => setDetFor(b)} aria-label={k("Customer, mobile, note", "ಗ್ರಾಹಕ, ಮೊಬೈಲ್, ಟಿಪ್ಪಣಿ")}>👤</button>
-                      <button type="button" style={billDialogButtonStyle} onClick={() => void openReturn(b)} aria-label={k("Return items", "ವಸ್ತು ಹಿಂತಿರುಗಿಸಿ")}>↩️ {k("Return", "ವಾಪಸ್")}</button>
+                      {hasPermission("refund") && <button type="button" style={billDialogButtonStyle} onClick={() => void openReturn(b)} aria-label={k("Return items", "ವಸ್ತು ಹಿಂತಿರುಗಿಸಿ")}>↩️ {k("Return", "ವಾಪಸ್")}</button>}
                       {b.date === date && can("cancel") && <button type="button" onClick={() => void editBill(b)} aria-label={k("Edit", "ತಿದ್ದು")}>✏️</button>}
                       {can("cancel") && <button type="button" className="bad" style={billDialogButtonStyle} onClick={() => setCancel({ bill: b, reason: "", busy: false, error: "" })} aria-label={k("Cancel bill", "ಬಿಲ್ ರದ್ದು")}>🗑️ {k("Cancel bill", "ಬಿಲ್ ರದ್ದು")}</button>}
                     </div>

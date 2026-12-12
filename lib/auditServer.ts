@@ -3,7 +3,7 @@
 // change and its log line either both happen or neither does.
 import type { Prisma } from "@prisma/client";
 
-export type AuditAction = "CREATE" | "DELETE" | "EDIT" | "SETTLE" | "RESETTLE" | "APPROVE" | "REJECT";
+export type AuditAction = "CREATE" | "DELETE" | "EDIT" | "SETTLE" | "RESETTLE" | "APPROVE" | "REJECT" | "DENY";
 export type AuditEntity =
   | "SalesInvoice"
   | "PurchaseBill"
@@ -13,7 +13,7 @@ export type AuditEntity =
   | "JobWorkIntake"
   | "JobWorkDayOutput"
   | "DailyClosing"
-  | "RegisterEntry";
+  | "RegisterEntry" | "StaffAccess" | "CounterControls";
 
 export interface AuditUser {
   name: string;

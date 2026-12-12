@@ -1,3 +1,5 @@
+import { gate } from "@/lib/staffGate";
+import { kindToFn } from "@/lib/access";
 import { postingLock, checkRefund } from "@/lib/posting";
 // Quick Register — fix (PATCH) or delete a mistaken entry. Staff may change or delete only
 // today's entries (fixing a typo at the counter); the Owner may change or delete any entry.
@@ -16,6 +18,8 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   if (!found.ok) return NextResponse.json({ error: found.error }, { status: 503 });
   if (!found.data) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  const denied = await gate(user, [kindToFn(found.data.kind), "correct", ...(found.data.kind === "SALE_RETURN" ? ["refund" as const] : [])], found.data.kind === "SALE" ? "cancel" : undefined);
+  if (denied) return denied;
   if (!user.isOwner && found.data.date !== businessDate(Date.now())) {
     return NextResponse.json(
       { error: "Only the owner can delete entries from earlier days." },
@@ -72,6 +76,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (!found.ok) return NextResponse.json({ error: found.error }, { status: 503 });
   const e = found.data;
   if (!e) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const denied = await gate(user, [kindToFn(e.kind), "correct", ...(e.kind === "SALE_RETURN" ? ["refund" as const] : [])], e.kind === "SALE" ? "cancel" : undefined);
+  if (denied) return denied;
   if (!user.isOwner && e.date !== businessDate(Date.now())) {
     return NextResponse.json({ error: "Only the owner can change entries from earlier days." }, { status: 403 });
   }

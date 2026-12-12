@@ -1,3 +1,4 @@
+import { writeAudit } from "@/lib/auditServer";
 // One user (Owner only): change profile, switch on/off, reset password.
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
@@ -32,7 +33,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     data.passwordHash = await bcrypt.hash(body.password, 10);
   }
   if (!Object.keys(data).length) return NextResponse.json({ error: "Nothing to change." }, { status: 400 });
-  const r = await safeDbCall(() => prisma.user.update({ where: { id: params.id }, data, select: { id: true, username: true, name: true, role: true, active: true, profileKey: true } }));
+  const r = await safeDbCall(() => prisma.$transaction(async tx => {
+    const before = await tx.user.findUniqueOrThrow({ where: { id: params.id }, select: { username: true, active: true, profileKey: true } });
+    const saved = await tx.user.update({ where: { id: params.id }, data, select: { id: true, username: true, name: true, role: true, active: true, profileKey: true } });
+    await writeAudit(tx, { name: auth.username, isOwner: true }, "EDIT", "StaffAccess", saved.id,
+      "Updated " + saved.username + (data.passwordHash ? " · password reset" : "") + (data.active !== undefined ? saved.active ? " · enabled" : " · disabled" : "") + (data.profileKey ? " · " + saved.profileKey : ""), { username: before.username, active: before.active, profileKey: before.profileKey }, saved);
+    return saved;
+  }));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ data: r.data });
 }

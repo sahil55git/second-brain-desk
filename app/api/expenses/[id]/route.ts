@@ -1,3 +1,4 @@
+import { gate } from "@/lib/staffGate";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
@@ -10,6 +11,8 @@ import { rupees, writeAudit } from "@/lib/auditServer";
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await getUser(req);
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const denied = await gate(user, ["expense", "correct"]);
+  if (denied) return denied;
 
   const today = businessDate(Date.now());
   const result = await safeDbCall(() =>

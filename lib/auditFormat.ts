@@ -11,6 +11,8 @@ export const AUDIT_ENTITIES = [
   "JobWorkDayOutput",
   "DailyClosing",
   "RegisterEntry",
+  "StaffAccess",
+  "CounterControls",
 ] as const;
 
 export interface AuditRow {

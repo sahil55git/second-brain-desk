@@ -1,3 +1,4 @@
+import { gate } from "@/lib/staffGate";
 // Purchase bills (erp-architecture-plan.md, Phase 2). Like Sales but the
 // bill number comes from the SUPPLIER (we don't allocate it), so there's no
 // counter to increment. GST is still computed server-side for our records.
@@ -8,7 +9,7 @@ import { prisma, safeDbCall } from "@/lib/db";
 import { computeLine, computeTotals, gstTreatment, type GstLineInput } from "@/lib/gst";
 import { getUser } from "@/lib/registerServer";
 import { accessFor } from "@/lib/accessServer";
-import { BUILTIN_PROFILES, effectivePerms, stripBillCost } from "@/lib/access";
+import { stripBillCost } from "@/lib/access";
 
 const SETTINGS_ID = "singleton";
 
@@ -29,7 +30,8 @@ export async function GET(req: NextRequest) {
   let hideCost = false;
   if (!user.isOwner) {
     const acc = await accessFor(user.username);
-    const perms = acc ? acc.perms : effectivePerms(false, BUILTIN_PROFILES[1].perms);
+    if (!acc?.active) return NextResponse.json({ error: "Cannot verify profile." }, { status: 403 });
+    const perms = acc.perms;
     hideCost = perms.hide.rates;
   }
   const result = await safeDbCall(() =>
@@ -45,6 +47,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const denied = await gate(user, ["purchase"]);
+  if (denied) return denied;
   const body = await req.json();
   const { partyId, billNo, date, paymentMode, notes } = body;
   const rawLines: IncomingLine[] = Array.isArray(body.lineItems) ? body.lineItems : [];

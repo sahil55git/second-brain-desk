@@ -21,6 +21,9 @@ const ENTITY_LABEL: Record<string, string> = {
   Item: "Item",
   JobWorkIntake: "Job-work entry",
   JobWorkDayOutput: "Job-work day output",
+  StaffAccess: "Staff access",
+  RegisterEntry: "Register entry",
+  CounterControls: "Counter controls",
   DailyClosing: "Daily closing",
 };
 
@@ -35,30 +38,39 @@ const when = (t: string | Date) =>
   });
 
 export default function ActivityLog({ from, to }: { from: string; to: string }) {
+  const [action, setAction] = useState("");
+  const [by, setBy] = useState("");
+  const [more, setMore] = useState(false);
   const [entity, setEntity] = useState("all");
   const [rows, setRows] = useState<Row[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
+    setRows([]);
+    setMore(false);
     setLoading(true);
     setErr(null);
     try {
-      const qs = new URLSearchParams({ from, to });
+      const qs = new URLSearchParams({ from, to, action, by });
       if (entity !== "all") qs.set("entity", entity);
-      const res = await fetch(`/api/audit?${qs.toString()}`);
+      const res = await fetch(`/api/audit?${qs.toString()}`, { signal, cache: "no-store" });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Could not load the activity log");
+      if (signal.aborted) return;
+      setMore(!!j.more);
       setRows(j.data || []);
     } catch (x) {
-      setErr(x instanceof Error ? x.message : "Error");
+      if (!signal.aborted) setErr(x instanceof Error ? x.message : "Error");
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, [from, to, entity]);
+  }, [from, to, entity, action, by]);
   useEffect(() => {
-    load();
+    const c = new AbortController();
+    const t = setTimeout(() => void load(c.signal), 200);
+    return () => { clearTimeout(t); c.abort(); };
   }, [load]);
 
   function csv() {
@@ -75,9 +87,16 @@ export default function ActivityLog({ from, to }: { from: string; to: string }) 
         Every delete, change and job-work payment on the sales, purchase, expense, party, item, job-work and daily-closing desks. Open a row to
         see the record as it was before (a deleted invoice keeps all its lines).
       </div>
+      {more && <p>Showing the latest 300 matches. Narrow the dates or filters before exporting.</p>}
       {err && <div className="hub-banner">{err}</div>}
       <div className="hub-range">
-        <select value={entity} onChange={(e) => setEntity(e.target.value)}>
+        <input type="search" aria-label="Staff name or login" placeholder="Staff name or login" value={by} onChange={e => setBy(e.target.value)} />
+        <select aria-label="Action" value={action} onChange={e => setAction(e.target.value)}>
+          <option value="">All actions</option>
+          <option value="DENY">🔒 Blocked actions</option>
+          {["CREATE","EDIT","DELETE","APPROVE","REJECT","SETTLE","RESETTLE"].map(a => <option key={a}>{a}</option>)}
+        </select>
+        <select aria-label="Record type" value={entity} onChange={(e) => setEntity(e.target.value)}>
           <option value="all">All records</option>
           {AUDIT_ENTITIES.map((k) => (
             <option key={k} value={k}>

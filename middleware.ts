@@ -9,7 +9,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
-import { BUILTIN_PROFILES, effectivePerms, pagesForPath, pathAllowed, type Perms } from "@/lib/access";
+import { pathAllowed, type Perms } from "@/lib/access";
 import { internalKey } from "@/lib/accessKey";
 
 const OWNER_ONLY_PATHS = ["/settings", "/reports", "/records", "/insights", "/command", "/ask", "/rules", "/api/audit"];
@@ -22,12 +22,12 @@ const TTL_MS = 15_000;
 
 async function lookup(req: NextRequest, username: string): Promise<Entry["v"]> {
   const hit = cache.get(username);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.v;
+  if (req.method === "GET" && hit && Date.now() - hit.at < TTL_MS) return hit.v;
   let v: Entry["v"] = null;
   try {
     const key = await internalKey();
     if (!key) return null;
-    const res = await fetch(new URL(`/api/access/internal?u=${encodeURIComponent(username)}`, req.url), { headers: { "x-access-key": key } });
+    const res = await fetch(new URL(`/api/access/internal?u=${encodeURIComponent(username)}`, req.url), { cache: "no-store", headers: { "x-access-key": key } });
     if (res.ok) v = ((await res.json()) as { data: Entry["v"] }).data;
   } catch {
     v = null;
@@ -66,12 +66,11 @@ export async function middleware(req: NextRequest) {
       ? NextResponse.json({ error: "This login has been switched off." }, { status: 403 })
       : NextResponse.redirect(new URL("/login?off=1", req.url));
   }
-  if (pagesForPath(pathname)) {
-    // Database unreachable: fall back to the manager rules rather than opening everything.
-    const perms = a ? a.perms : effectivePerms(false, BUILTIN_PROFILES[1].perms);
-    if (!pathAllowed(perms, pathname)) return deny("Your profile does not include this page.");
+  if (!a || a.isOwner) {
+    return isApi ? NextResponse.json({ error: "Access unavailable. Please retry." }, { status: 503 })
+      : new NextResponse("Unable to confirm your access. Please refresh.", { status: 503 });
   }
-
+  if (!pathAllowed(a.perms, pathname)) return deny("Your profile does not include this page.");
   return NextResponse.next();
 }
 

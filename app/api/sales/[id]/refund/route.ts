@@ -1,3 +1,6 @@
+import { gate } from "@/lib/staffGate";
+import { getUser } from "@/lib/registerServer";
+import { writeAudit } from "@/lib/auditServer";
 // Record a refund (credit note) against a sale. The check against what is
 // still returnable is repeated inside the transaction with a conditional
 // update, so two refunds of the same line at the same moment cannot both
@@ -8,6 +11,10 @@ import { prisma, safeDbCall } from "@/lib/db";
 import { planRefund, type RefundSourceLine } from "@/lib/refunds";
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const denied = await gate(user, ["sale", "refund"]);
+  if (denied) return denied;
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== "object") {
     return NextResponse.json({ error: "Invalid refund request." }, { status: 400 });
@@ -51,6 +58,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           lines: planned.plan as unknown as object,
         },
       });
+      await writeAudit(tx, user, "CREATE", "SalesInvoice", invoice.id, "Refund ₹" + planned.totalInr + " · " + reason, null, created);
       const lineItems = await tx.salesLineItem.findMany({ where: { invoiceId: invoice.id } });
       return { id: created.id, refundInr: planned.totalInr, paymentMode: invoice.paymentMode, lineItems };
     })

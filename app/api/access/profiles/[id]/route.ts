@@ -1,3 +1,4 @@
+import { writeAudit } from "@/lib/auditServer";
 // One profile (Owner only): rename it or change what it can see / use / open. The owner profile is fixed.
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
@@ -20,7 +21,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const perms = body.perms ? normalizePerms(body.perms, cur.perms) : cur.perms;
   const json = perms as unknown as Prisma.InputJsonValue;
   const r = await safeDbCall(() =>
-    prisma.accessProfile.upsert({ where: { id: params.id }, update: { name, perms: json }, create: { id: params.id, name, who: cur.who, perms: json } })
+    prisma.$transaction(async tx => {
+    const saved = await tx.accessProfile.upsert({ where: { id: params.id }, update: { name, perms: json }, create: { id: params.id, name, who: cur.who, perms: json } });
+    await writeAudit(tx, { name: auth.username, isOwner: true }, "EDIT", "StaffAccess", saved.id,
+      "Updated profile " + saved.name, cur, saved);
+    return saved;
+  })
   );
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ data: { id: params.id, name, who: cur.who, perms } });
@@ -33,7 +39,12 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const used = await safeDbCall(() => prisma.user.count({ where: { profileKey: params.id } }));
   if (!used.ok) return NextResponse.json({ error: used.error }, { status: 503 });
   if (used.data > 0) return NextResponse.json({ error: "Some users still have this profile. Move them to another profile first." }, { status: 409 });
-  const r = await safeDbCall(() => prisma.accessProfile.delete({ where: { id: params.id } }));
+  const r = await safeDbCall(() => prisma.$transaction(async tx => {
+    const saved = await tx.accessProfile.delete({ where: { id: params.id } });
+    await writeAudit(tx, { name: auth.username, isOwner: true }, "DELETE", "StaffAccess", saved.id,
+      "Deleted profile " + saved.name, saved, null);
+    return saved;
+  }));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ data: { id: params.id } });
 }

@@ -15,6 +15,10 @@ export const PAGE_DEFS = [
   { key: "settings", label: "Settings" },
 ] as const;
 export const FN_DEFS = [
+  { key: "correct", label: "Edit / cancel saved entries", icon: "✏️" },
+  { key: "refund", label: "Issue refunds", icon: "↩️" },
+  { key: "opening", label: "Correct opening cash", icon: "🔐" },
+  { key: "cashier", label: "Shared sales queue / receive payment", icon: "💵" },
   { key: "sale", label: "Sale", icon: "💰" },
   { key: "purchase", label: "Purchase", icon: "🛒" },
   { key: "expense", label: "Expense", icon: "🧾" },
@@ -84,7 +88,7 @@ export const BUILTIN_PROFILES: ProfileDef[] = [
     who: "sale, expense, udhaar and cash count",
     perms: {
       pg: fill(PAGE_DEFS, false, { register: true, sales: true }),
-      fn: fill(FN_DEFS, false, { sale: true, expense: true, udhaar: true, count: true }),
+      fn: fill(FN_DEFS, false, { sale: true, cashier: true, expense: true, udhaar: true, count: true }),
       win: fill(WIN_DEFS, true),
       hide: fill(HIDE_DEFS, true),
     },
@@ -148,6 +152,7 @@ export function pagesForPath(pathname: string): PageKey[] | null {
   // Lookups that the Quick Register forms use (party picker, stock figures, bills)
   // open for anyone who can use the register, as well as for their own page.
   if (under("/api/register/stock")) return ["register", "stock"];
+  if (under("/api/settings/app")) return null; // the route checks allowed read keys and owner-only writes
   if (under("/register") || under("/api/register") || under("/cash") || under("/api/expenses") || under("/api/daily-closing")) return ["register"];
   if (under("/stock") || under("/tallies")) return ["stock"];
   if (under("/api/tallies") || under("/api/stock-adjustments") || under("/api/tank")) return ["stock", "register"];
@@ -159,7 +164,7 @@ export function pagesForPath(pathname: string): PageKey[] | null {
   // Mill Counter Desk: barrel receiving at the mill. It uses the barrel records, so it needs what /barrels needs.
   if (under("/mill/counter")) return ["mfg", "stock"];
   // Mill Desk: the mill floor screen and its data (job-work tokens, our crushing runs)
-  if (under("/mill") || under("/api/mill")) return ["jobwork", "mfg", "register"];
+  if (under("/mill") || under("/api/mill")) return ["jobwork", "mfg"];
   // Item list: readable for anyone who bills or counts stock. Adding or changing an item is owner-only in the route itself.
   if (under("/api/items")) return ["register", "sales", "stock"];
   if (under("/api/purchases")) return ["register", "stock", "mfg"];
