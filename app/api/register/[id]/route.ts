@@ -1,3 +1,4 @@
+import { postingLock, checkRefund } from "@/lib/posting";
 // Quick Register — fix (PATCH) or delete a mistaken entry. Staff may change or delete only
 // today's entries (fixing a typo at the counter); the Owner may change or delete any entry.
 import { NextRequest, NextResponse } from "next/server";
@@ -31,6 +32,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
     prisma.$transaction(async (tx) => {
       const rows = group ? await tx.registerEntry.findMany({ where: { details: { path: ["split", "id"], equals: group.id } } }) : [e];
       const billNo = rows.map((row) => Number((row.details as { billNo?: unknown } | null)?.billNo)).find((no) => Number.isInteger(no) && no > 0);
+      if (billNo) await postingLock(tx, "bill:" + billNo);
       if (e.kind === "SALE" && billNo && await tx.registerEntry.findFirst({
         where: { kind: "SALE_RETURN", details: { path: ["returnOf"], equals: billNo } },
         select: { id: true },
@@ -116,14 +118,34 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (mode === "CREDIT" && !(partyName !== undefined ? partyName : e.partyName)) return NextResponse.json({ error: "Udhaar needs the person's name." }, { status: 400 });
   if (e.kind === "UDHAAR_IN" && partyName === null) return NextResponse.json({ error: "Udhaar received needs the person's name." }, { status: 400 });
 
-  const result = await safeDbCall(async () => {
+  let conflict = "";
+  const result = await safeDbCall(() => prisma.$transaction(async tx => {
+    const meta = e.details as { returnOf?: number; billNo?: number } | null;
+    if (e.kind === "SALE_RETURN" && meta?.returnOf && !grouped) {
+      const next = {
+        item: e.item,
+        itemLabel: data.itemLabel === undefined ? e.itemLabel : data.itemLabel as string | null,
+        qty: data.qty === undefined ? e.qty : data.qty as number | null,
+        unit: data.unit === undefined ? e.unit : data.unit as string | null,
+        amountInr: typeof data.amountInr === "number" ? data.amountInr : e.amountInr,
+      };
+      conflict = await checkRefund(tx, meta.returnOf, [next], partyName === undefined ? e.partyName : partyName, e.id) || "";
+      if (conflict) throw new Error(conflict);
+    }
+    if (e.kind === "SALE" && meta?.billNo) {
+      await postingLock(tx, "bill:" + meta.billNo);
+      if (await tx.registerEntry.findFirst({ where: { kind: "SALE_RETURN", details: { path: ["returnOf"], equals: meta.billNo } } })) {
+        conflict = "This bill has linked returns. Review the returns before editing.";
+        throw new Error(conflict);
+      }
+    }
     if (partyName !== undefined) {
       data.partyName = partyName;
       if (!partyName) data.partyId = null;
       else {
         const side = KIND_SIDE[e.kind as RegisterKind];
-        const ex = await prisma.party.findFirst({ where: { name: { equals: partyName, mode: "insensitive" } }, select: { id: true } });
-        data.partyId = ex?.id ?? (await prisma.party.create({ data: { name: partyName, type: side === "in" ? "CUSTOMER" : side === "out" ? "SUPPLIER" : "BOTH", notes: "Added from Quick Register" }, select: { id: true } })).id;
+        const ex = await tx.party.findFirst({ where: { name: { equals: partyName, mode: "insensitive" } }, select: { id: true } });
+        data.partyId = ex?.id ?? (await tx.party.create({ data: { name: partyName, type: side === "in" ? "CUSTOMER" : side === "out" ? "SUPPLIER" : "BOTH", notes: "Added from Quick Register" }, select: { id: true } })).id;
       }
     }
     const stamp = `edited by ${user.name || user.username} ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit" })}`;
@@ -136,7 +158,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     // puts the entry back in the owner's queue; otherwise a small entry could be saved and then
     // edited upwards without anyone being asked.
     if (!user.isOwner && typeof data.amountInr === "number" && data.amountInr !== e.amountInr) {
-      const lim = await prisma.appSetting.findUnique({ where: { key: "approvals" } }).catch(() => null);
+      const lim = await tx.appSetting.findUnique({ where: { key: "approvals" } }).catch(() => null);
       if (needsApproval(e.kind, data.amountInr, false, staffLimit(lim?.data))) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         data.details = { ...(data.details as any), approval: "pending" } as any;
@@ -144,10 +166,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
     if (grouped && partyName !== undefined) {
       const g = splitInfo(e.details);
-      if (g) await prisma.registerEntry.updateMany({ where: { details: { path: ["split", "id"], equals: g.id } }, data: { partyName: data.partyName as string | null, partyId: (data.partyId as string | null) ?? null } });
+      if (g) await tx.registerEntry.updateMany({ where: { details: { path: ["split", "id"], equals: g.id } }, data: { partyName: data.partyName as string | null, partyId: (data.partyId as string | null) ?? null } });
     }
-    return prisma.registerEntry.update({ where: { id: e.id }, data });
-  });
+    const updated = await tx.registerEntry.update({ where: { id: e.id, updatedAt: e.updatedAt }, data });
+    await writeAudit(tx, user, "EDIT", "RegisterEntry", e.id, "Corrected " + e.kind, e, updated);
+    return updated;
+  }));
+  if (!result.ok && conflict) return NextResponse.json({ error: conflict }, { status: 409 });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
   return NextResponse.json({ data: result.data, grouped });
 }

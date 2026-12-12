@@ -71,10 +71,12 @@ export async function POST(req: NextRequest) {
       const party = await tx.party.findUnique({ where: { id: partyId } });
       if (!party) throw new Error("Party not found");
 
-      let settings = await tx.businessSettings.findUnique({ where: { id: SETTINGS_ID } });
-      if (!settings) {
-        settings = await tx.businessSettings.create({ data: { id: SETTINGS_ID } });
-      }
+      // One database upsert also handles concurrent first invoices.
+      const settings = await tx.businessSettings.upsert({
+        where: { id: SETTINGS_ID },
+        create: { id: SETTINGS_ID, invoiceCounter: 1 },
+        update: { invoiceCounter: { increment: 1 } },
+      });
 
       const treatment = gstTreatment(settings.state, party.state);
       const gstInputs: GstLineInput[] = cleanLines.map((l) => ({
@@ -88,13 +90,7 @@ export async function POST(req: NextRequest) {
       }));
       const totals = computeTotals(gstInputs, treatment);
 
-      // Allocate the next invoice number atomically.
-      const nextCounter = settings.invoiceCounter + 1;
-      await tx.businessSettings.update({
-        where: { id: SETTINGS_ID },
-        data: { invoiceCounter: nextCounter },
-      });
-      const invoiceNo = formatInvoiceNo(settings.invoicePrefix, nextCounter);
+      const invoiceNo = formatInvoiceNo(settings.invoicePrefix, settings.invoiceCounter);
 
       return tx.salesInvoice.create({
         data: {

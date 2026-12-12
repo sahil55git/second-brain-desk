@@ -1,4 +1,4 @@
-name: Phase one verification
+name: Business desk verification
 on:
   workflow_dispatch:
   pull_request:
@@ -7,9 +7,18 @@ permissions:
   contents: read
 jobs:
   checks:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'codex/phase-one-cash-controls'
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'codex/phase-two-transaction-controls'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: desk_checks
+          POSTGRES_PASSWORD: local_ci_only
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,6 +28,13 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npx prisma generate
+      - name: Exercise transaction controls against disposable Postgres
+        env:
+          DATABASE_URL: postgresql://postgres:local_ci_only@localhost:5432/desk_checks
+          DESK_TEST_DB: local_ci
+        run: |
+          npx prisma db push --skip-generate
+          npx vitest run lib/__tests__/postingDb.test.ts
       - run: npm test
       - run: npm run lint
       - run: npx next build

@@ -7,6 +7,7 @@ const db = vi.hoisted(() => ({ emps: [] as Row[], entries: [] as Row[], events: 
 vi.mock("@/lib/registerServer", () => ({ getUser: async () => db.user }));
 vi.mock("@/lib/db", () => {
   const api = {
+    $queryRaw: async () => [{ locked: 1 }],
     employee: {
       findMany: async () => db.emps.filter((e) => e.active).map((e) => ({ ...e, entries: db.entries.filter((x) => x.employeeId === e.id && !x.voidedAt) })),
       findUnique: async ({ where }: Row) => db.emps.find((e) => e.id === where.id) ?? null,

@@ -400,7 +400,7 @@ export default function CounterApp() {
   // goods: given at once for cash; held until the UPI is checked; udhaar customers get the goods (change it if needed)
   const [handPick, setHandPick] = useState<Handover | null>(null);
   /** "Pay at the queue": Save & Print only; cash / UPI / udhaar is recorded later in the queue */
-  const payQ = tablet && tabOpts.payInQueue && !editing;
+  const payQ = editing ? !!editing.track.payPending : tablet && tabOpts.payInQueue;
   const hand: Handover = handPick ?? defaultHandover({ CASH: cashDue, UPI: upiDue, CREDIT: creditDue }, holdCash);
   const back = cashDue > 0 && received > 0 ? cashReturn(cashDue, received) : 0;
   const shortBy = cashDue > 0 && received > 0 && received < cashDue ? r2(cashDue - received) : 0;
@@ -711,6 +711,7 @@ export default function CounterApp() {
     const r = registerBody(lines, payQ ? "CASH" : pay, { date, party, adjust: billAdjust, split: payQ ? undefined : split, notes: [editing ? `Replaces bill #${editing.no}` : "", taxInv.on ? `GST invoice${taxInv.gstin.trim() ? ` · GSTIN ${taxInv.gstin.trim().toUpperCase()}` : ""}${taxInv.igst ? " · IGST" : ""}` : ""].filter(Boolean).join(" · ") || undefined });
     if ("err" in r) return setMsg({ ok: false, text: r.err });
     (r.body as unknown as Record<string, unknown>).handover = payQ ? "HELD" : hand;
+    if (editing) Object.assign(r.body, { replaces: editing.firstId });
     if (payQ) Object.assign(r.body as unknown as Record<string, unknown>, { cashWait: true, payPending: true });
     else if (hand === "HELD" && holdCash && cashDue > 0) (r.body as unknown as Record<string, unknown>).cashWait = true;
     setBusy(true);
@@ -762,15 +763,10 @@ export default function CounterApp() {
             qr: plainDoc.qr,
           })
         : plainDoc;
-      if (editing) {
-        const ok = await cancelBill(editing, `edited at the counter, replaced by bill #${no}`);
-        if (!ok) setMsg({ ok: false, text: k(`New bill saved, but old bill #${editing.no} could not be removed. Ask the owner to cancel it.`, `ಹೊಸ ಬಿಲ್ ಉಳಿಸಲಾಗಿದೆ, ಹಳೆಯ ಬಿಲ್ #${editing.no} ಅಳಿಸಲಾಗಲಿಲ್ಲ — ಮಾಲೀಕರಿಗೆ ತಿಳಿಸಿ.`) });
-      }
       if (holdId) void fetch(`/api/register/counter-holds/${holdId}`, { method: "DELETE" }).finally(() => void loadHolds());
       setPrev({ doc, no, total, back });
       if (print) setRcpt({ doc, auto: true });
-      if (!editing)
-        setMsg({
+      setMsg({
           ok: true,
           text: `${k("Saved", "ಉಳಿಸಲಾಗಿದೆ")} #${no} · ${rupees(total)}${back > 0 ? ` · ${k("return", "ಹಿಂತಿರುಗಿಸಿ")} ${rupees(back)}` : ""}${payQ ? ` · ⏳ ${k("payment pending in the queue", "ಪಾವತಿ ಸಾಲಿನಲ್ಲಿ ಬಾಕಿ")}` : hand === "HELD" && (upiDue > 0 || creditDue > 0 || (holdCash && cashDue > 0)) ? ` · 🔒 ${k("oil held till payment", "ಹಣ ಬರುವವರೆಗೆ ಎಣ್ಣೆ ಹಿಡಿಯಿರಿ")}` : ""}${res?.data?.queued ? k(" · no internet: kept on this tablet", " · ಇಂಟರ್ನೆಟ್ ಇಲ್ಲ: ಈ ಟ್ಯಾಬ್ಲೆಟ್‌ನಲ್ಲಿ ಇಡಲಾಗಿದೆ") : ""}`,
         });
