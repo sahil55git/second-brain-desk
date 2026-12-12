@@ -1,3 +1,4 @@
+import * as audit from "@/lib/auditServer";
 import { expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
@@ -28,6 +29,15 @@ it.runIf(db)("serializes concurrent retries, refunds, replacements and monthly p
   expect(await prisma.registerEntry.count()).toBe(2);
   const old = (await (await save(req(sale))).json()).data;
   const replace = () => save(req({...sale,replaces:old.id,amountInr:900}));
+  // Fail between deletion and replacement. The entire transaction must roll back.
+  const stop = vi.spyOn(audit, "writeAudit").mockRejectedValueOnce(new Error("forced audit failure"));
+  try {
+    expect((await replace()).status).toBe(503);
+    expect(await prisma.registerEntry.findUnique({where:{id:old.id}})).toMatchObject({amountInr:1000});
+    expect((await prisma.counterSeq.findUnique({where:{id:"bill"}}))?.n).toBe(2);
+  } finally {
+    stop.mockRestore();
+  }
   const changed = await Promise.all([replace(),replace()]);
   expect(changed.map(r => r.status).sort()).toEqual([201,409]);
   expect(await prisma.registerEntry.count()).toBe(3);

@@ -80,10 +80,10 @@ export async function POST(req: NextRequest) {
       }, select: { id: true } });
       if (candidate) throw new Error("Duplicate supplier bill");
 
-      let settings = await tx.businessSettings.findUnique({ where: { id: SETTINGS_ID } });
-      if (!settings) {
-        settings = await tx.businessSettings.create({ data: { id: SETTINGS_ID } });
-      }
+      const settings = await tx.businessSettings.findUnique({ where: { id: SETTINGS_ID } }) ??
+        await tx.businessSettings.upsert({
+          where: { id: SETTINGS_ID }, create: { id: SETTINGS_ID }, update: { invoiceCounter: { increment: 0 } },
+        });
 
       const treatment = gstTreatment(settings.state, party.state);
       const gstInputs: GstLineInput[] = cleanLines.map((l) => ({

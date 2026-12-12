@@ -141,13 +141,6 @@ export async function POST(req: NextRequest) {
     pendingOk = needsApproval(kind, amount, false, staffLimit(lim.ok ? lim.data?.data : null));
   }
 
-  // Weigh & Bill counter bills get the next plain bill number (1, 2, 3 …); a failed save may leave a gap.
-  let billNo: number | null = null;
-  if (body.counterBill === true && kind === "SALE") {
-    const seq = await safeDbCall(() => nextBillNo());
-    if (!seq.ok) return NextResponse.json({ error: seq.error }, { status: 503 });
-    billNo = seq.data;
-  }
   // Counter bills may carry a goods hand-over mark (given now / held until the money is checked).
   const trackInit = body.counterBill === true && kind === "SALE" && (body.handover === "HELD" || body.handover === "GIVEN") ? { handover: body.handover as string, handedAt: body.handover === "GIVEN" ? new Date().toISOString() : undefined, ...(body.handover === "HELD" && body.cashWait === true ? { cashWait: true } : {}), ...(body.handover === "HELD" && body.cashWait === true && body.payPending === true ? { payPending: true } : {}) } : null;
   let duplicate = false;
@@ -205,6 +198,8 @@ export async function POST(req: NextRequest) {
         conflict = await checkRefund(tx, returnOf, requested, partyName) || "";
         if (conflict) throw new Error(conflict);
       }
+      // Allocate only once the retry check has passed. A rollback also releases the number.
+      const billNo = body.counterBill === true && kind === "SALE" ? await nextBillNo(tx) : null;
       if (replaces) {
         const old = await tx.registerEntry.findUnique({ where: { id: replaces } });
         const meta = old?.details as {billNo?: number; track?: {paidLater?: unknown}} | null;
