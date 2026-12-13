@@ -1,6 +1,9 @@
 import {it,expect,vi} from "vitest";
 import {NextRequest} from "next/server";
 import {prisma} from "@/lib/db";
+import {GET as manager,POST as manage} from "@/app/api/daily-manager/route";
+import {POST as cron} from "@/app/api/bot/cron/manager/route";
+import {capture,readManager} from "@/lib/dailyManagerServer";
 import {GET,POST} from "@/app/api/owner-review/route";
 import {GET as who,POST as offline} from "@/app/api/owner-offline/route";
 import {POST as register} from "@/app/api/register/route";
@@ -14,6 +17,9 @@ const req=(body?:unknown)=>new NextRequest("http://localhost/api/owner-review?da
 it.runIf(enabled)("protects all review writes, checks current dates, records audit, and replays a paid draft only once",async()=>{
  const today=businessDate(Date.now());
  const branch={today,kind:"branch",value:{branch:"Latur",date:today,cashIn:100,cashOut:1,upiIn:3,upiOut:0}};
+ expect((await manager(req())).status).toBe(403);
+ expect((await manage(req(branch))).status).toBe(403);
+ expect((await cron(req({}))).status).toBe(401);
  expect((await offline(req(branch))).status).toBe(403);
  expect((await GET(req())).status).toBe(403);
  expect((await POST(req(branch))).status).toBe(403);
@@ -47,6 +53,26 @@ it.runIf(enabled)("protects all review writes, checks current dates, records aud
  expect(result[0].id).toBe(result[1].id);
  expect(result.filter(x=>x.duplicate)).toHaveLength(1);
  expect((await offline(req({...payload,draft:{...draft,qty:5}}))).status).toBe(409);
+ const config={scheduled:true,ai:false,cover:3,receivable:5000};
+ const pref={action:"settings",day:today,config};
+ expect((await manage(req({...pref,config:{...config,cover:-1}}))).status).toBe(400);
+ expect((await manage(req(pref))).status).toBe(200);
+ const evening=Date.parse(today+"T21:05:00+05:30");
+ expect((await Promise.all([capture(evening),capture(evening)])).sort()).toEqual(["exists","saved"]);
+ const snapshot=await readManager(owner.id);
+ expect(snapshot.config).toEqual(config);
+ expect(snapshot.history.filter(x=>x.slot==="Evening"&&x.summary.date===today)).toHaveLength(1);
+ const report=await manager(req());
+ expect(report.headers.get("cache-control")).toContain("no-store");
+ const id=snapshot.actions[0].id;
+ const mark={action:"check",day:today,id,checked:true};
+ expect((await manage(req(mark))).status).toBe(200);
+ expect((await readManager(owner.id)).actions.find(x=>x.id===id)?.checked).toBeTruthy();
+ expect((await readManager("different-owner")).actions.find(x=>x.id===id)?.checked).toBeNull();
+ expect((await manage(req({...mark,checked:false}))).status).toBe(200);
+ expect((await readManager(owner.id)).actions.find(x=>x.id===id)?.checked).toBeNull();
+ expect((await manage(req({...pref,config:{...config,scheduled:false}}))).status).toBe(200);
+ expect(await capture(evening-8*3600000)).toBe("paused");
  await prisma.user.update({where:{id:owner.id},data:{active:false}});
  expect((await offline(req(payload))).status).toBe(403);
  expect(data.report.events.filter((x:{operator:string})=>x.operator===auth.name)).toHaveLength(1);
