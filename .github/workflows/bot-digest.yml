@@ -11,20 +11,21 @@ on:
 permissions: {}
 jobs:
   owner-manager:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
       - name: Record private owner snapshot
-        env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          if [ -z "$CRON_SECRET" ]; then
-            echo "::warning::CRON_SECRET missing. Owner snapshot skipped."
-            exit 0
-          fi
+          url=https://mahadev-second-brain.vercel.app/api/bot/cron/manager
+          token=$(curl --fail --silent --show-error --max-time 15 \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$url" | jq -er '.value')
+          echo "::add-mask::$token"
           curl --fail --silent --show-error --max-time 75 --retry 2 --retry-delay 5 \
-            -X POST -H "Authorization: Bearer $CRON_SECRET" \
-            https://mahadev-second-brain.vercel.app/api/bot/cron/manager
+            -X POST -H "Authorization: Bearer $token" "$url"
   digest:
     runs-on: ubuntu-latest
     timeout-minutes: 3

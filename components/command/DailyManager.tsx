@@ -81,7 +81,7 @@ export default function Manager(){
    </div><div>
     <section><h2>Today’s figures</h2><Numbers s={v.summary}/></section>
     <section><h2>Schedule and alerts</h2><p>7:35 am · 1:05 pm · 9:05 pm IST. Runs may be delayed. Snapshots stay in the app.</p>
-    <small>{!v.config.scheduled?"Paused":!v.schedulerConfigured?"Server scheduler secret is missing.":v.history.length?"Last recorded · "+time(v.history[0].summary.at)+" IST":"No successful run verified yet."}</small>
+    <small>{!v.config.scheduled?"Paused":!v.schedulerConfigured?"Scheduling runs only in production.":v.history.length?"Last recorded · "+time(v.history[0].summary.at)+" IST":"No successful run verified yet."}</small>
     <form onSubmit={save} key={JSON.stringify(v.config)}>
      <label className="dmCheck"><input type="checkbox" name="scheduled" defaultChecked={v.config.scheduled}/>Save scheduled summaries</label>
      <label>Stock cover alert · days or less<input type="number" name="cover" step="1" min="0" defaultValue={v.config.cover??""} placeholder="Optional"/></label>

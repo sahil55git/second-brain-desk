@@ -70,6 +70,6 @@ export async function readManager(owner:string){
   return {id,level:x.level,title:x.title,area:x.area,detail:x.detail,checked:checked.get(id)??null};
  });
  return {day:brief.day,summary:brief.summary,config:brief.config,aiAvailable:brief.aiAvailable,
-  schedulerConfigured:!!process.env.CRON_SECRET,actions,history:history.map(x=>x.data as unknown as Digest).sort((a,b)=>b.summary.at.localeCompare(a.summary.at))};
+  schedulerConfigured:process.env.VERCEL_ENV==="production",actions,history:history.map(x=>x.data as unknown as Digest).sort((a,b)=>b.summary.at.localeCompare(a.summary.at))};
 }
 export type ManagerData=Awaited<ReturnType<typeof readManager>>;

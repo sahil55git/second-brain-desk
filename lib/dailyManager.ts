@@ -77,7 +77,7 @@ export function priorities(v:Review,config:Settings,slot:Slot|null){
 export function managerSummary(v:Review){
  const f=v.view.facts;
  return {date:v.today,at:v.at,counter:f.counterGross,invoices:f.invoiceGross,returns:f.returns,
-  reportedNet:f.netSales,cashIn:f.cashIn,cashOut:f.cashOut,upiIn:f.upiIn,upiOut:f.upiOut,
+  reportedNet:f.netSales,cashIn:f.cashIn,cashOut:f.cashOut,upiIn:f.upiIn,upiOut:v.report.upiOut,
   openCredit:f.outstanding,jobIntakes:f.jobIntakes,seedKg:f.seedKg,heldValue:f.heldValue};
 }
 // Never pass a customer, employee, supplier, free-text alert, identifier or note to the model.
