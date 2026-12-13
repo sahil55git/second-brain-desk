@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Offline sales · Mahadev Traders</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.5 system-ui;background:#edf3ee;color:#173a35;margin:0}main{max-width:700px;margin:auto;padding:20px 15px 72px}
+header,section,article{border:1px solid #d5e4dc;background:white;border-radius:18px;margin:12px 0;padding:18px}
+header{background:#103f37;color:white}h1,h2,p{margin:6px 0 12px}h1{font-size:27px}h2{font-size:20px}
+input,button,select{font:inherit;padding:11px 12px;min-height:46px;width:100%;background:white;color:#103f37;border:1px solid #b6ccbf;border-radius:10px;margin:5px 0 12px}
+button{background:#126853;color:white;font-weight:600;cursor:pointer}button:disabled{opacity:.55}button.light{background:white;color:#16483e}
+a{color:inherit}small{display:block;overflow-wrap:anywhere}#msg:not(:empty){position:sticky;top:0;background:#fff1cc;color:#593710;padding:12px;border-radius:10px;z-index:1}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}label{font-weight:600;min-width:0}strong{font-size:23px}article{padding:14px;background:#f8faf8}
+</style></head><body><main>
+<header><small>MAHADEV TRADERS · BIDAR</small><h1>Offline sales</h1><div id="ready">Preparing offline page…</div><small id="network"></small></header>
+<div id="msg" role="status"></div>
+<section id="access"><h2>Unlock drafts</h2>
+<p>First use requires an online owner login. Choose a separate passphrase and keep it safe. Lost passphrases cannot be recovered.</p>
+<form id="unlock"><label>Owner username<input id="user" required autocomplete="off" autocapitalize="none"></label>
+<label>Offline passphrase<input id="pass" type="password" minlength="12" required autocomplete="off" placeholder="12 or more characters"></label>
+<label id="againLabel" hidden>Repeat new passphrase<input id="again" type="password" autocomplete="off"></label>
+<button id="enter">Continue</button></form>
+<a href="/command/review">Sign in or return to Business review</a></section>
+<div id="desk" hidden>
+<button id="lock" class="light">Lock drafts</button>
+<section><h2>Paid counter sale</h2><p>Only record oil already handed over and payment confirmed. Nothing posts automatically.</p>
+<form id="add"><label>Oil<select id="item"><option value="sunflower">Sunflower</option><option value="karadi">Karadi</option><option value="groundnut">Groundnut</option><option value="ekatva">Ekatva</option></select></label>
+<div class="grid"><label>Weight · kg<input id="kg" type="number" min=".001" step=".001" inputmode="decimal" required></label>
+<label>Rate · ₹/kg<input id="rate" type="number" min=".01" step=".01" inputmode="decimal" required></label></div>
+<label>Received by<select id="payment"><option>CASH</option><option>UPI</option></select></label>
+<strong id="total">₹0</strong><button>Save encrypted draft</button></form></section>
+<section><h2 id="heading">Local drafts</h2><small>Post same-day bills online after checking the register. Reconcile older drafts manually. Lock this page before sharing your device.</small><div id="rows"></div></section>
+<section><h2>Backup and recovery</h2><p>Browser storage can be cleared. Back up pending drafts before changing devices. Restore on the same owner account using the original backup passphrase. Recheck the register after restoring.</p>
+<button id="backup">Download encrypted backup</button>
+<label>Backup file<input type="file" id="file" accept=".json"></label>
+<label>Original backup passphrase<input id="original" type="password" autocomplete="off"></label>
+<button id="restore" class="light">Restore missing drafts</button></section>
+</div></main><script type="module" src="./desk.mjs"></script></body></html>

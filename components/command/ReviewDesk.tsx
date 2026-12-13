@@ -6,8 +6,8 @@ import type {Review} from "@/lib/ownerReviewServer";
 import {fields,estimate,validPlan,type Plan} from "@/lib/ownerProfit";
 import {crush,replenish} from "@/lib/ownerControls";
 import {rupees as rs} from "@/lib/ownerBrief";
-import {settlement,brokerLines,clipWindow,consolidate,draftSale,snapshot,type Draft} from "@/lib/ownerTools";
-import {businessDate} from "@/lib/register";
+import {settlement,brokerLines,clipWindow,consolidate,snapshot} from "@/lib/ownerTools";
+
 
 const tabs=["Profit","Exceptions","Purchasing","Manufacturing","Accounts","Staff","Customers","WhatsApp","Camera review","Daily manager","Offline sales","Branches"];
 const stamp=(s:string)=>new Date(s).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
@@ -163,52 +163,11 @@ function Manager({v}:{v:Review}){
  <button disabled={answer==="Working…"} onClick={async()=>{set("Working…");try{set((await request("/api/owner-brief",{action:"ask",question:"Rank three checks for today using only dated facts. Include missing counts, collections, mill and market uncertainty."})).answer)}catch{set("AI unavailable. Use the recorded figures above.")}}}>Generate AI summary</button><p>{answer}</p></>}</section>
  <section><h2>Today’s review notes</h2>{v.notes.map(n=><div key={n.key} className="rLine">{n.key} · {n.note}<small>{n.by} · {stamp(n.at)}</small></div>)}</section></>;
 }
-function Offline({v,reload}:{v:Review;reload:()=>void}){
- const [rows,set]=useState<Draft[]>([]),[status,msg]=useState(""),[busy,wait]=useState(false);
- const prefix="desk:offline:"+v.username+":";
- function read(){
-  try{
-   const list=Object.keys(localStorage).filter(k=>k.startsWith(prefix)).map(k=>JSON.parse(localStorage.getItem(k)||"null") as Draft);
-   set(list.filter(d=>!!draftSale(d,businessDate(Date.now()))));
-  }catch{msg("Cannot read local drafts. Verify device storage.")}
- }
- // Each draft has its own key so concurrent tabs cannot overwrite another bill.
- useEffect(()=>{
-  const fn=()=>{read()};
-  read();window.addEventListener("storage",fn);
-  return ()=>window.removeEventListener("storage",fn);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
- },[prefix]);
- function add(e:FormEvent<HTMLFormElement>){
-  e.preventDefault();const data=new FormData(e.currentTarget);
-  const d={clientId:"c"+crypto.randomUUID().replace(/-/g,"").slice(0,26),date:businessDate(Date.now()),qty:Number(data.get("kg")),rateInr:Number(data.get("rate")),item:String(data.get("item")),paymentMode:data.get("payment")};
-  if(!draftSale(d,v.today)){msg("Check quantity, rate and business date. Refresh after midnight.");return}
-  try{localStorage.setItem(prefix+d.clientId,JSON.stringify(d));msg("Saved locally only.");read();e.currentTarget.reset()}catch{msg("Device could not save this draft.")}
- }
- async function post(d:Draft){
-  const body=draftSale(d,businessDate(Date.now()));
-  if(!body||busy||!confirm("Post a real sale for "+rs(body.amountInr)+" dated "+d.date+"? Confirm payment received, oil handed over and no existing bill."))return;
-  wait(true);
-  try{
-   const current=await request("/api/owner-review?days=1");
-   if(current.username!==v.username||current.today!==d.date){msg("Owner or business date changed. Reconcile this draft manually.");return}
-   const r=await request("/api/register",body);
-   if(!r.data?.id)throw Error();
-   localStorage.removeItem(prefix+d.clientId);read();msg((r.duplicate?"Already posted · ":"Saved · ")+r.data.id);reload();
-  }catch{msg("Posting not confirmed. Check register and retry this same draft only.")}
-  finally{wait(false)}
- }
- return <section><h2>Offline sales · owner device</h2>
- <p>Keep this page open during a connection loss. Single paid kg sales only. Drafts stay unencrypted on this browser until posted or discarded. Use a private device. Closing or clearing browser storage can lose drafts.</p>
- <form onSubmit={add}><label>Oil<select name="item">{["sunflower","groundnut","karadi","ekatva"].map(s=><option key={s}>{s}</option>)}</select></label>
- <label>kg<input type="number" name="kg" step=".001" min=".001" required/></label>
- <label>₹/kg<input type="number" name="rate" step=".01" min=".01" required/></label>
- <label>Payment<select name="payment"><option>CASH</option><option>UPI</option></select></label>
- <button>Save local draft</button></form><p role="status">{status}</p>
- {rows.map(d=><div key={d.clientId} className="rLine">{d.date} · {d.item} · {d.qty} kg × {rs(d.rateInr)} · {d.paymentMode} · {rs(d.qty*d.rateInr)}
- <small>{d.clientId}</small>
- <button disabled={busy} onClick={()=>void post(d)}>Review and post online</button>
- <button disabled={busy} onClick={()=>{if(confirm("Discard local draft after checking register?")){localStorage.removeItem(prefix+d.clientId);read()}}}>Discard draft</button></div>)}</section>;
+function Offline(){
+ return <section><h2>Private offline sales</h2>
+ <p>Set up the offline page online on your own device. Bookmark it after you see “Offline ready”. Save single paid kg sales during a connection loss, then review each bill online before posting.</p>
+ <p>Use a separate passphrase. Previous local drafts on this device are migrated on unlock. Save an encrypted backup before clearing browser storage.</p>
+ <a href="/owner-offline/index.html">Open offline sales</a></section>;
 }
 function Branches({v,save}:Props){
  const [name,set]=useState(""),[error,msg]=useState("");

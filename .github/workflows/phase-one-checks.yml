@@ -37,6 +37,8 @@ jobs:
           npx vitest run lib/__tests__/postingDb.test.ts
           npx vitest run lib/__tests__/staffDb.test.ts
           npx vitest run lib/__tests__/ownerReviewDb.test.ts
+      - run: node --test scripts/test-owner-offline.mjs
+      - run: node --check public/owner-offline/desk.mjs && node --check public/owner-offline/sw.js
       - run: npm test
       - run: npm run lint
       - run: npx next build
