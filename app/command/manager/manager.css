@@ -1,0 +1,15 @@
+.daily .dmLayout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}
+.daily .dmTask{padding:16px 0;border-top:1px solid #829d9d55}
+.daily .dmTask small{letter-spacing:.03em}
+.daily .dmTask h3{font-weight:700;font-size:17px}
+.daily .dmTask p{margin:5px 0 10px}
+.daily .dmTask a,.daily header a{display:inline-block;padding:11px 8px;text-decoration:underline}
+.daily .dmCheck{display:flex;flex-direction:row;align-items:center;gap:10px;flex-basis:100%}
+.daily .dmCheck input{width:22px;min-height:22px;height:22px;accent-color:#127267}
+.daily .dmRank{display:inline-block;border-radius:6px;padding:3px 9px;margin-bottom:6px;background:#df91311f;font-size:13px;font-weight:700}
+.daily .dmHigh{border-left:4px solid #c85935;padding-left:12px}
+.daily .dmControls{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.daily .dmMuted{background:transparent;color:inherit}
+.daily .dmItems{display:flex;flex-wrap:wrap;gap:4px 14px}
+.daily .dmItems span{flex:1 1 130px}
+@media(max-width:810px){.daily .dmLayout{display:block}.daily .dmControls button{flex:1}}
