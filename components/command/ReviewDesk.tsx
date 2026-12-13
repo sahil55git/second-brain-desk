@@ -1,10 +1,12 @@
 "use client";
 import {useEffect,useState,type FormEvent,type ReactNode} from "react";
+import {useScale} from "@/components/ScaleProvider";
+import ClipReview from "./ClipReview";
 import type {Review} from "@/lib/ownerReviewServer";
 import {fields,estimate,validPlan,type Plan} from "@/lib/ownerProfit";
 import {crush,replenish} from "@/lib/ownerControls";
 import {rupees as rs} from "@/lib/ownerBrief";
-import {brokerLines,clipWindow,consolidate,draftSale,snapshot,type Draft} from "@/lib/ownerTools";
+import {settlement,brokerLines,clipWindow,consolidate,draftSale,snapshot,type Draft} from "@/lib/ownerTools";
 import {businessDate} from "@/lib/register";
 
 const tabs=["Profit","Exceptions","Purchasing","Manufacturing","Accounts","Staff","Customers","WhatsApp","Camera review","Daily manager","Offline sales","Branches"];
@@ -47,6 +49,15 @@ function Note({v,save,id}:{id:string}&Props){
  {note&&<small>{stamp(note.at)} · {note.note}</small>}
  <form onSubmit={e=>{e.preventDefault();void save("note",id,new FormData(e.currentTarget).get("note"))}}><input name="note" aria-label="Review note" maxLength={400} defaultValue={note?.note} required placeholder="Check, outcome or next action"/><button>Save note</button></form></details>;
 }
+function Bridge(){
+ const {readings,connected}=useScale();
+ const [now,clock]=useState(()=>Date.now());
+ useEffect(()=>{const timer=setInterval(()=>clock(Date.now()),2000);return ()=>clearInterval(timer)},[]);
+ return <section><h2>Scale readings · {connected?"connected":"offline"}</h2>
+ <small>Read only. No stock adjustment from this panel. The existing tank recorder is configured for SI850-KARADI.</small>
+ {!Object.keys(readings).length&&<p>Waiting for the local bridge or Bluetooth scale.</p>}
+ {Object.entries(readings).map(([name,r])=><div key={name} className="rLine">{name} · {r.weight} {r.unit||"unit unknown"} · {!connected||now-r.receivedAt>=10000?"last known":r.stable?"stable":"moving or unverified"}<small>{stamp(new Date(r.receivedAt).toISOString())}</small></div>)}</section>;
+}
 function Exceptions(p:Props){
  const {v}=p,r=v.report;
  return <><section><h2>Investigate before correcting</h2><p>Check for unrecorded stock movement or unbilled job work. Matches are time coincidences only. Check transfers, machine logs and receipts. Notes are dated today and never change the books.</p>
@@ -54,7 +65,7 @@ function Exceptions(p:Props){
  {r.counts.filter(c=>c.mismatch).map(c=><div key={c.id} className="rLine">{c.date} · {c.session} · {rs(Math.abs(c.diff))} {c.diff>0?"short":"extra"}<Note {...p} id={"cash-"+c.id}/></div>)}
  {!v.view.alerts.length&&!r.counts.some(c=>c.mismatch)&&"No report flags."}</section>
  <section><h2>Register watch · kg sales and other entries</h2>{v.watch.length===0&&"No unusual entries flagged."}{v.watch.map((w,j)=><p className="rDanger" key={j}>{w.date} · {w.area} · {w.text}</p>)}</section>
- <section><h2>Recorded tank drops</h2>{!r.movements.length&&"No drops found. Check scale connectivity."}
+ <Bridge/><section><h2>Recorded tank drops</h2>{!r.movements.length&&"No drops found. Check scale connectivity."}
  {r.movements.map(m=><div className="rLine" key={m.id}><b>{m.source} · {m.drop} kg</b><small>{stamp(m.startedAt)} to {stamp(m.finishedAt)}</small>
  {m.candidates.length?m.candidates.map(x=><small key={x.id}>{x.id} · {x.item} {x.qty} {x.unit}</small>):<p className="rDanger">No posted sale during this movement. Check for missing billing or a transfer.</p>}<Note {...p} id={"tank-"+m.id}/></div>)}</section></>;
 }
@@ -73,23 +84,27 @@ function Buying({v}:{v:Review}){
 }
 function Manufacturing({v}:{v:Review}){
  const [out,set]=useState<ReactNode>(null);
- return <section><h2>Crush or buy</h2><p>Use the actual seed cost per kg, all processing costs for the batch, and the value of saleable khali only. Enter zero khali rate for unsaleable sediment. Compare equivalent oil grades.</p>
+ return <section><h2>Crush or buy</h2><p>Use the actual seed cost per kg, all processing costs for the batch, and the value of saleable khali only. Enter verified saleable kg separately. Exclude sediment and enter zero if none was recovered. Compare equivalent oil grades.</p>
  {v.machine.map(m=><div key={m.machine} className="rLine"><b>{m.machine}</b> · {m.batches} batches · {m.hours} running hours · {m.downtimeHrs} downtime hours · {m.unitsPerQtl??"?"} power units/qtl {m.serviceDue?" · Service due":""}</div>)}
  {!v.lots.length&&"No production batches in this period."}
  {v.lots.map(b=><details key={b.id}><summary>{b.product} · {b.barrel} · {b.date} · {b.recovery?.toFixed(1)??"?"}% recovery</summary>
  <p>{b.suppliers||"Supplier unrecorded"} · {b.seed} kg seed · {b.oil??"?"} kg oil · {b.cake??"?"} kg residue · {b.loss?.toFixed(2)??"?"}% unexplained loss</p>
  {b.review&&<p className="rDanger">Check yield or mass discrepancy before relying on this estimate.</p>}
- <Numbers labels={{seed:"Seed ₹/kg",process:"Batch processing ₹",cake:"Residue ₹/kg",sell:"Oil selling ₹/kg",buy:"Ready oil ₹/kg"}} run={n=>{
- const x=crush(b,n.seed,n.process,n.cake,n.sell,n.buy);
- set(x?<><h2>Barrel {b.barrel} · last scenario</h2><Totals items={{"Residue credit":rs(x.credit),"Oil ₹/kg":rs(x.unit),"Batch contribution":rs(x.profit),"Savings vs buying":rs(x.advantage)}}/></>:"Complete batch weights and enter positive seed and oil rates.");
+ <Numbers labels={{seed:"Seed ₹/kg",process:"Batch processing ₹",saleable:"Saleable khali kg",cake:"Khali ₹/kg",sell:"Oil selling ₹/kg",buy:"Ready oil ₹/kg"}} run={n=>{
+ const x=n.saleable+(b.oil??0)>b.seed||b.cake===null?null:crush({...b,cake:n.saleable},n.seed,n.process,n.cake,n.sell,n.buy);
+ set(x?<><h2>Barrel {b.barrel} · last scenario</h2><Totals items={{"Khali credit":rs(x.credit),"Oil ₹/kg":rs(x.unit),"Batch contribution":rs(x.profit),"Savings vs buying":rs(x.advantage)}}/></>:"Check oil plus saleable khali against seed weight, complete batch weights and enter positive rates.");
  }}/></details>)}{out}</section>;
 }
 function Accounts(p:Props){
  const r=p.v.report;
  const [gap,set]=useState<string>();
+ const [rows,paste]=useState("");const batch=settlement(rows);
  return <><section><h2>Register reconciliation</h2><p>Compare the selected period with cash movement and gross UPI activity. Exclude opening balances. Check bank fees and delayed settlements separately.</p>
  <Totals items={{"Cash in":rs(r.cashIn),"Cash out":rs(r.cashOut),"UPI in":rs(r.upiIn),"UPI out":rs(r.upiOut)}}/>
  <Numbers labels={{cash:"Actual cash in ₹",cashOut:"Actual cash out ₹",upi:"UPI received ₹",upiOut:"UPI paid ₹"}} run={n=>set("Actual less recorded · cash "+rs(n.cash-n.cashOut-r.cashIn+r.cashOut)+" · UPI "+rs(n.upi-n.upiOut-r.upiIn+r.upiOut))}/><p>{gap}</p></section>
+ <section><h2>UPI receipt check</h2><p>Paste reference and gross amount per line separated by a comma or tab, for example ABC123,450.50. Use this period only. Only totals are compared. Rows remain on this device.</p>
+ <textarea aria-label="UPI statement rows" maxLength={200000} value={rows} onChange={e=>paste(e.target.value)}/>
+ {rows&&(batch?<Totals items={{Receipts:batch.count,Statement:rs(batch.amount),"Statement less register":rs(batch.amount-r.upiIn)}}/>:"Remove headers, invalid amounts and duplicate references.")}</section>
  <section><h2>Possible duplicate entries · {r.overlaps.length}</h2><p>Same name, business date and amount in the counter and invoice books. No automatic reversals.</p>
  {r.overlaps.map(o=><div className="rLine" key={o.id}>{o.invoice} · {o.party} · {o.date} · {rs(o.amount)}<small>Counter IDs · {o.matches.join(", ")}</small><Note {...p} id={"invoice-"+o.id}/></div>)}</section>
  <section><h2>Open credit invoices · all dates</h2>{r.invoices.map(x=><div key={x.id} className="rLine">{x.invoiceNo} · {x.party} · {x.date} · {rs(x.openInr)} open</div>)}</section></>;
@@ -130,7 +145,7 @@ function Camera(p:Props){
  useEffect(()=>()=>{if(clip)URL.revokeObjectURL(clip)},[clip]);
  return <section><h2>Camera evidence · manual review</h2><p>Select a local clip and its clock interval in IST. The video stays in this browser. Match timestamps after correcting camera clock drift. This tool does not identify people or detect theft.</p>
  <input type="file" accept="video/*" aria-label="Local video" onChange={e=>set(e.target.files?.[0]?URL.createObjectURL(e.target.files[0]):"")}/>
- {clip&&<video style={{width:"100%"}} controls src={clip} muted/>}
+ {clip&&<ClipReview key={clip} clip={clip}/>}
  <form onSubmit={e=>e.preventDefault()}><label>Date<input type="date" value={day} min={v.from} max={v.today} onChange={e=>date(e.target.value)}/></label>
  <label>Start<input type="time" value={start} onChange={e=>a(e.target.value)}/></label><label>End<input type="time" value={end} onChange={e=>b(e.target.value)}/></label></form>
  {events&&day>=v.from&&day<=v.today?<><p>{events.length} posted lines · {changes?.length} audit changes</p>

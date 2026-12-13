@@ -1,6 +1,19 @@
 import {numeric,round,shiftDay} from "./ownerProfit";
 import {oils} from "./ownerBrief";
 
+// Strict settlement rows: a reference and a positive gross amount, never a guessed direction.
+export function settlement(text:string){
+ const seen=new Set<string>();let paise=0;
+ const rows=text.split(/\r?\n/).filter(x=>x.trim());
+ if(!rows.length)return null;
+ for(const row of rows){
+   const m=/^\s*([a-z0-9_./-]+)[,\t]\s*(\d+(?:\.\d{1,2})?)\s*$/i.exec(row);
+   if(!m||seen.has(m[1].toLowerCase())||+m[2]<=0)return null;
+   seen.add(m[1].toLowerCase());paise+=Math.round(+m[2]*100);
+   if(!Number.isSafeInteger(paise))return null;
+ }
+ return {count:seen.size,amount:paise/100};
+}
 export function brokerLines(text:string){
  return text.split(/\r?\n/).filter(s=>s.trim()).map(line=>{
    const m=/^\s*([a-z ]+?)\s*[:=-]?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)\s*\/\s*kg\s*$/i.exec(line);
@@ -15,6 +28,13 @@ export function clipWindow<T extends {at:string}>(rows:T[],day:string,start:stri
  if(!validDate(day)||![start,end].every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t))||start>end)return null;
  const time=(t:string,s:string)=>Date.parse(day+"T"+t+":"+s+"+05:30");
  return rows.filter(r=>Date.parse(r.at)>=time(start,"00")&&Date.parse(r.at)<=time(end,"59.999"));
+}
+// Mean absolute pixel change over a downsampled frame. No identity or object inference.
+export function frameDelta(a:Uint8ClampedArray,b:Uint8ClampedArray){
+ if(!a.length||a.length!==b.length||a.length%4!==0)return null;
+ let sum=0;
+ for(let i=0;i<a.length;i+=4)sum+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);
+ return round(100*sum/(a.length/4*3*255));
 }
 export type Snapshot={branch:string;date:string;cashIn:number;cashOut:number;upiIn:number;upiOut:number};
 export function snapshot(v:unknown,today:string):Snapshot|null{

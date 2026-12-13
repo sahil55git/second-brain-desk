@@ -1,5 +1,16 @@
 import {it,expect} from "vitest";
-import {draftSale,brokerLines,snapshot,consolidate,clipWindow} from "../ownerTools";
+import {settlement,frameDelta,draftSale,brokerLines,snapshot,consolidate,clipWindow} from "../ownerTools";
+it("compares local RGB samples without alpha or a theft classification",()=>{
+ const a=new Uint8ClampedArray([0,0,0,255]);
+ expect(frameDelta(a,a)).toBe(0);
+ expect(frameDelta(a,new Uint8ClampedArray([255,255,255,0]))).toBe(100);
+ expect(frameDelta(a,new Uint8ClampedArray([]))).toBeNull();
+});
+it("adds gross UPI amounts in paise and rejects duplicate references",()=>{
+ expect(settlement("r1,100.20\nr2\t24.80")).toEqual({count:2,amount:125});
+ expect(settlement("r1,125\nR1,125")).toBeNull();
+ expect(settlement("r1,-10")).toBeNull();
+});
 const date="2026-12-13";
 it("leaves ambiguous supplier lines for review",()=>{
  const a=brokerLines("Sunflower ₹142.50/kg\nMustard ₹1400/10kg\nGroundnut 200");
