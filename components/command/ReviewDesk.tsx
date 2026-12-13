@@ -53,13 +53,14 @@ function Exceptions(p:Props){
  {v.view.alerts.map(a=><div key={a.id} className="rLine rDanger"><b>{a.area}</b> · {a.message}<Note {...p} id={a.id}/></div>)}
  {r.counts.filter(c=>c.mismatch).map(c=><div key={c.id} className="rLine">{c.date} · {c.session} · {rs(Math.abs(c.diff))} {c.diff>0?"short":"extra"}<Note {...p} id={"cash-"+c.id}/></div>)}
  {!v.view.alerts.length&&!r.counts.some(c=>c.mismatch)&&"No report flags."}</section>
+ <section><h2>Register watch · kg sales and other entries</h2>{v.watch.length===0&&"No unusual entries flagged."}{v.watch.map((w,j)=><p className="rDanger" key={j}>{w.date} · {w.area} · {w.text}</p>)}</section>
  <section><h2>Recorded tank drops</h2>{!r.movements.length&&"No drops found. Check scale connectivity."}
  {r.movements.map(m=><div className="rLine" key={m.id}><b>{m.source} · {m.drop} kg</b><small>{stamp(m.startedAt)} to {stamp(m.finishedAt)}</small>
  {m.candidates.length?m.candidates.map(x=><small key={x.id}>{x.id} · {x.item} {x.qty} {x.unit}</small>):<p className="rDanger">No posted sale during this movement. Check for missing billing or a transfer.</p>}<Note {...p} id={"tank-"+m.id}/></div>)}</section></>;
 }
 function Buying({v}:{v:Review}){
  const [out,set]=useState<ReactNode>(null);
- return <><section><h2>Replenishment scenarios</h2><p>Uses today's physical count and average reported kg on recorded days over the last 14 completed days. Include only confirmed deliveries due within the planning window. Each calculation uses its own budget.</p>
+ return <><section><h2>Replenishment scenarios</h2><p>Uses today’s physical count and average reported kg on recorded days over the last 14 completed days. Include only confirmed deliveries due within the planning window. Each calculation uses its own budget.</p>
  {v.view.facts.stock.map(s=><details key={s.name}><summary>{s.name} · {s.kg??"?"} kg · {s.date||"count missing"}</summary>
  {s.date===v.today&&s.kg!==null&&s.perDay&&s.perDay>0?<><p>{s.perDay} kg/day across {s.observations} recorded days.</p><Numbers labels={{lead:"Lead days",buffer:"Extra cover days",inbound:"Incoming kg",rate:"Delivered ₹/kg",budget:"Available ₹"}} run={n=>{
  const x=replenish(s.kg!,s.perDay!,n.lead,n.buffer,n.inbound,n.rate,n.budget);
@@ -73,6 +74,7 @@ function Buying({v}:{v:Review}){
 function Manufacturing({v}:{v:Review}){
  const [out,set]=useState<ReactNode>(null);
  return <section><h2>Crush or buy</h2><p>Use the actual seed cost per kg, all processing costs for the batch, and the value of saleable khali only. Enter zero khali rate for unsaleable sediment. Compare equivalent oil grades.</p>
+ {v.machine.map(m=><div key={m.machine} className="rLine"><b>{m.machine}</b> · {m.batches} batches · {m.hours} running hours · {m.downtimeHrs} downtime hours · {m.unitsPerQtl??"?"} power units/qtl {m.serviceDue?" · Service due":""}</div>)}
  {!v.lots.length&&"No production batches in this period."}
  {v.lots.map(b=><details key={b.id}><summary>{b.product} · {b.barrel} · {b.date} · {b.recovery?.toFixed(1)??"?"}% recovery</summary>
  <p>{b.suppliers||"Supplier unrecorded"} · {b.seed} kg seed · {b.oil??"?"} kg oil · {b.cake??"?"} kg residue · {b.loss?.toFixed(2)??"?"}% unexplained loss</p>
@@ -144,7 +146,7 @@ function Manager({v}:{v:Review}){
  <p>{v.work.length} visible due tasks · {v.open.filter(o=>o.status==="late").length} visible late purchase orders.</p>
  {v.ask&&<><p>Optional AI summary uses the existing daily brief aggregates and market feed. Names and review notes are excluded. Runs only when requested.</p>
  <button disabled={answer==="Working…"} onClick={async()=>{set("Working…");try{set((await request("/api/owner-brief",{action:"ask",question:"Rank three checks for today using only dated facts. Include missing counts, collections, mill and market uncertainty."})).answer)}catch{set("AI unavailable. Use the recorded figures above.")}}}>Generate AI summary</button><p>{answer}</p></>}</section>
- <section><h2>Today's review notes</h2>{v.notes.map(n=><div key={n.key} className="rLine">{n.key} · {n.note}<small>{n.by} · {stamp(n.at)}</small></div>)}</section></>;
+ <section><h2>Today’s review notes</h2>{v.notes.map(n=><div key={n.key} className="rLine">{n.key} · {n.note}<small>{n.by} · {stamp(n.at)}</small></div>)}</section></>;
 }
 function Offline({v,reload}:{v:Review;reload:()=>void}){
  const [rows,set]=useState<Draft[]>([]),[status,msg]=useState(""),[busy,wait]=useState(false);

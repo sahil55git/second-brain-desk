@@ -36,6 +36,7 @@ jobs:
           npx prisma db push --skip-generate
           npx vitest run lib/__tests__/postingDb.test.ts
           npx vitest run lib/__tests__/staffDb.test.ts
+          npx vitest run lib/__tests__/ownerReviewDb.test.ts
       - run: npm test
       - run: npm run lint
       - run: npx next build

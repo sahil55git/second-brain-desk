@@ -1,0 +1,36 @@
+import {it,expect,vi} from "vitest";
+import {NextRequest} from "next/server";
+import {prisma} from "@/lib/db";
+import {GET,POST} from "@/app/api/owner-review/route";
+import {POST as register} from "@/app/api/register/route";
+import {businessDate} from "@/lib/register";
+import {draftSale} from "@/lib/ownerTools";
+
+const auth=vi.hoisted(()=>({role:"STAFF",username:"testreview",name:"Review User"}));
+vi.mock("next-auth/jwt",()=>({getToken:async()=>auth.role?auth:null}));
+const enabled=process.env.DESK_TEST_DB==="local_ci"&&process.env.DATABASE_URL?.endsWith("@localhost:5432/desk_checks");
+const req=(body?:unknown)=>new NextRequest("http://localhost/api/owner-review?days=7",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:{});
+it.runIf(enabled)("protects all review writes, checks current dates, records audit, and replays a paid draft only once",async()=>{
+ const today=businessDate(Date.now());
+ const branch={today,kind:"branch",value:{branch:"Latur",date:today,cashIn:100,cashOut:1,upiIn:3,upiOut:0}};
+ expect((await GET(req())).status).toBe(403);
+ expect((await POST(req(branch))).status).toBe(403);
+ auth.role="";
+ expect((await GET(req())).status).toBe(401);
+ auth.role="OWNER";
+ expect((await POST(req({...branch,today:"2000-01-01"}))).status).toBe(409);
+ expect((await POST(req({...branch,value:{...branch.value,branch:"Bidar"}}))).status).toBe(400);
+ expect((await POST(req({today,kind:"cost",days:7,key:"sunflower",value:{material:100}}))).status).toBe(400);
+ expect((await POST(req(branch))).status).toBe(200);
+ const id="review:"+today+":branch:latur";
+ expect(await prisma.auditLog.count({where:{entity:"OwnerReview",entityId:id}})).toBeGreaterThan(0);
+ const body=draftSale({date:today,qty:1,rateInr:125,item:"sunflower",clientId:"creviewtest0001",paymentMode:"CASH"},today);
+ const first=await register(req(body)),again=await register(req(body));
+ expect(first.status).toBe(201);expect(again.status).toBe(200);
+ expect((await again.json()).duplicate).toBe(true);
+ const r=await GET(req());
+ expect(r.status).toBe(200);expect(r.headers.get("Cache-Control")).toContain("no-store");
+ const data=await r.json();
+ expect(data.branches).toContainEqual(branch.value);
+ expect(data.report.events.filter((x:{operator:string})=>x.operator===auth.name)).toHaveLength(1);
+});
