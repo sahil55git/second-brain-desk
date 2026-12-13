@@ -1,0 +1,17 @@
+.review .rTabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:5px;margin:15px 0}
+.review .rTabs button{margin:0;background:transparent;color:inherit;text-align:left;border:1px solid #8a9d9d70}
+.review .rTabs button[aria-pressed=true]{background:#105949;color:white}
+.review label{display:flex;flex-direction:column;font-size:14px;flex:1 1 180px;gap:4px}
+.review label input,.review label select{flex:none;width:100%}
+.review textarea{width:100%;min-height:110px;background:transparent;color:inherit;border:1px solid #849d9b90;border-radius:10px;padding:10px}
+.review .notice{position:sticky;top:0;z-index:9;background:#15483f;color:white;border-radius:10px;padding:10px;opacity:1}
+.review .rTotals{display:flex;flex-wrap:wrap;gap:14px;padding:16px;margin:12px 0;border-radius:12px;background:#0b433a;color:white}
+.review .rTotals>div{flex:1 1 135px}
+.review .rTotals strong{font-size:21px}
+.review summary{cursor:pointer;font-weight:600;padding:10px 0}
+.review details{border-top:1px solid #829d9d55;padding:4px 0}
+.review .rDanger{border-left:4px solid #df9131;padding-left:12px}
+.review button:disabled{cursor:wait}
+.review input,.review select{font-size:16px}
+.review .rLine{padding:12px 0;border-bottom:1px solid #829d9d55}
+@media(max-width:510px){.review .rTabs{grid-template-columns:1fr 1fr}.review label{flex-basis:140px}.review .rTabs button{font-size:14px;padding:7px}.review .rTotals>div{flex-basis:110px}}

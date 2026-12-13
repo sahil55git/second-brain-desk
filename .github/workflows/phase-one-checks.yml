@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'codex/phase-two-transaction-controls' || github.head_ref == 'codex/phase-three-staff-controls' || github.head_ref == 'codex/owner-command-intelligence'
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'codex/phase-two-transaction-controls' || github.head_ref == 'codex/phase-three-staff-controls' || github.head_ref == 'codex/owner-command-intelligence' || github.head_ref == 'codex/owner-upgrades-7-18'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -36,6 +36,13 @@ jobs:
           npx prisma db push --skip-generate
           npx vitest run lib/__tests__/postingDb.test.ts
           npx vitest run lib/__tests__/staffDb.test.ts
+          npx vitest run lib/__tests__/ownerReviewDb.test.ts
+      - run: node --test scripts/test-owner-offline.mjs
+      - run: node --check public/owner-offline/desk.mjs && node --check public/owner-offline/sw.js
+      - name: Check phone-width offline recovery with local sample records
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/offline-check" playwright-core@1.55.1
+          NODE_PATH="$RUNNER_TEMP/offline-check/node_modules" node scripts/check-offline-browser.cjs
       - run: npm test
       - run: npm run lint
       - run: npx next build
