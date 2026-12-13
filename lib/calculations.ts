@@ -241,7 +241,9 @@ export interface StockProductComputed {
   yesterday: number | null;
   yesterdaySource: "auto" | "override" | "none";
   reportSale?: number | null;
-  sale?: number | null; // yesterday - today (products with hasReportSale)
+  stockAdded?: number;
+  stockOtherOut?: number;
+  sale?: number | null; // opening + receipts - other out - today
   gap?: number | null; // sale - reportSale
   diff?: number | null; // today - yesterday (K2 only, no reportSale)
 }
@@ -292,7 +294,8 @@ export function computeProductTally(
   today: number | null | undefined,
   reportSale: number | null | undefined,
   yesterday: number | null,
-  yesterdaySource: "auto" | "override" | "none"
+  yesterdaySource: "auto" | "override" | "none",
+  movements: { stockAdded?: number | null; stockOtherOut?: number | null } = {}
 ): StockProductComputed {
   const todayVal = today ?? null;
 
@@ -303,17 +306,21 @@ export function computeProductTally(
     return { today: todayVal, yesterday, yesterdaySource, diff };
   }
 
-  const sale =
-    todayVal !== null && yesterday !== null ? yesterday - todayVal : null;
+  const { stockAdded, stockOtherOut } = movements;
+  const kg = (value: number) => Math.round(value * 1000) / 1000 || 0;
+  const sale = todayVal !== null && yesterday !== null
+    ? kg(yesterday + (stockAdded ?? 0) - (stockOtherOut ?? 0) - todayVal)
+    : null;
   const reportSaleVal = reportSale ?? null;
-  const gap =
-    sale !== null && reportSaleVal !== null ? sale - reportSaleVal : null;
+  const gap = sale !== null && reportSaleVal !== null ? kg(sale - reportSaleVal) : null;
 
   return {
     today: todayVal,
     yesterday,
     yesterdaySource,
     reportSale: reportSaleVal,
+    ...(stockAdded != null ? { stockAdded } : {}),
+    ...(stockOtherOut != null ? { stockOtherOut } : {}),
     sale,
     gap,
   };

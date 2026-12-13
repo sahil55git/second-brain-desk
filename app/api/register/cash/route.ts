@@ -31,8 +31,11 @@ export async function GET(req: NextRequest) {
     // Memo-sheet totals live in their own tables; they only change the EXPECTED cash shown here.
     const view = await loadMemoView(date, entries as unknown as RegisterEntryLike[], jwEvents, cutoff, buckets.cashInOpening);
     const last = (s: string) => saved.filter((c) => c.session === s).slice(-1)[0] || null;
-    const pick = (c: (typeof saved)[number] | null) =>
-      c && { id: c.id, createdAt: c.createdAt, counted: c.counterCashInr, system: c.systemCashInr, diff: c.cashDiffInr, mismatch: c.cashMismatch, denoms: c.denoms };
+    const pick = (c: (typeof saved)[number] | null) => {
+      if (!c) return null;
+      const { quickCashText, ...denoms } = (c.denoms ?? {}) as Record<string, unknown>;
+      return { id: c.id, createdAt: c.createdAt, updatedAt: c.updatedAt, counted: c.counterCashInr, system: c.systemCashInr, diff: c.cashDiffInr, mismatch: c.cashMismatch, denoms: c.denoms == null ? null : denoms, quickCashText: typeof quickCashText === "string" ? quickCashText : "" };
+    };
     return { opening: opening.value, buckets, systemCash, ...view, sessions: { AFTERNOON: pick(last("AFTERNOON")), NIGHT: pick(last("NIGHT")) } };
   });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });

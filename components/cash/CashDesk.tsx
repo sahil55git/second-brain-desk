@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { DENOMINATIONS, businessDate, denominationTotal } from "@/lib/register";
 import { useLauncher } from "@/components/launcher/LauncherProvider";
 import { SHEET_LINES, SHEET_META, buildSheet, type AppLineCash, type Sheet, type SheetLine, type TypedLine } from "@/lib/cashSheet";
-import { buildChecklist, countedTotal, logAmount, logWhat, type LogRow } from "@/lib/cashReport";
+import { buildChecklist, countedTotal, logAmount, logWhat, quickCashCount, type LogRow } from "@/lib/cashReport";
 import { TANKS, fillPct, tankFigures, tankStatus } from "@/lib/stockTanks";
 import { mergeScaleReports, soldByStockKey, type ScaleLine, type ScaleReport } from "@/lib/scaleReport";
 import { preparePhoto } from "@/lib/proofClient";
@@ -25,6 +25,8 @@ interface Saved {
   diff: number; // system - counted (positive = short)
   mismatch: boolean;
   denoms: Record<string, number> | null;
+  updatedAt?: string;
+  quickCashText?: string;
 }
 interface ScaleSaved {
   totalKg: number | null;
@@ -73,6 +75,7 @@ const fnum = (v: string | undefined) => {
 };
 const LABEL: Record<Session, string> = { AFTERNOON: "Tally 1 · midday", NIGHT: "Tally 2 · closing" };
 const rs = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
+const cashMoney = (amount: number) => "₹" + amount.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const dayMinus = (n: number) => businessDate(Date.now() - n * 86400000);
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const logTime = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
@@ -88,6 +91,9 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [coins, setCoins] = useState("");
   const [direct, setDirect] = useState("");
+  const [quickText, setQuickText] = useState("");
+  const [appliedQuick, setAppliedQuick] = useState("");
+  const quick = useMemo(() => quickCashCount(quickText), [quickText]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -146,14 +152,17 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
   }, [handKey]);
   // Pre-fill the count from what is saved for this session — only when the day / session / saved count changes.
   const savedId = api?.sessions[session]?.id ?? "";
+  const savedChangedAt = api?.sessions[session]?.updatedAt ?? "";
   useEffect(() => {
     const s = api?.sessions[session];
     const d = (s?.denoms || {}) as Record<string, number>;
     setCounts(Object.fromEntries(DENOMINATIONS.filter((x) => d[String(x)]).map((x) => [String(x), String(d[String(x)])])));
     setCoins(d.coins ? String(d.coins) : "");
     setDirect(d.direct ? String(d.direct) : "");
+    setQuickText(s?.quickCashText ?? "");
+    setAppliedQuick(s?.quickCashText ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date, session, savedId]);
+  }, [date, session, savedId, savedChangedAt]);
 
   // ---- the sheet: saved values from the server, plus whatever is typed and not saved yet ----
   const pending = (Object.keys(typed) as (SheetLine | UpiKey)[]).filter((k) => typed[k].trim() !== "");
@@ -211,11 +220,16 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
     if (r.ok) load();
     else setErr((await r.json().catch(() => ({}))).error || "Could not remove");
   }
+  function editQuick(value: string) {
+    setQuickText(value);
+    if (appliedQuick) setDirect("");
+    setAppliedQuick("");
+  }
   async function saveCount() {
     setBusy(true);
     setMsg(null);
     try {
-      const r = await fetch("/api/register/tally", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, session, coins: parseFloat(coins) || 0, denoms: nums, useMemo: true, ...(usingDirect ? { directInr: counted } : {}) }) });
+      const r = await fetch("/api/register/tally", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, session, coins: parseFloat(coins) || 0, denoms: nums, useMemo: true, ...(usingDirect ? { directInr: counted } : {}), ...(appliedQuick ? { quickCashText: appliedQuick } : {}) }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       const d: number = j.data.cashDiffInr; // system - counted
@@ -231,6 +245,8 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
     setCounts({});
     setCoins("");
     setDirect("");
+    setQuickText("");
+    setAppliedQuick("");
     setMsg("New count started. The earlier count stays in the entry log. Save when done.");
     document.getElementById("csh-count")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -456,10 +472,26 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
               <button className="hub-btn sm" onClick={newCount}>🔄 New count</button>
             </div>
           </div>
+          <div className="csh-direct csh-quick-count">
+            <label htmlFor="csh-quick-input"><b>＋ Quick cash count</b></label>
+            <textarea id="csh-quick-input" rows={3} value={quickText} maxLength={5000} disabled={busy}
+              aria-describedby="csh-quick-help" aria-invalid={Boolean(quick.error)}
+              placeholder={"1000 - 100 note\n200 - coin"} onChange={(event) => editQuick(event.target.value)} />
+            <div id="csh-quick-help" className="hub-m">Enter a subtotal and an optional label after a dash. Separate entries with a comma or a new line. Type 1000 for a thousand.</div>
+            {quick.error && <p role="alert" className="csh-quick-error">{quick.error}</p>}
+            <div className="stk-row">
+              <output htmlFor="csh-quick-input" aria-live="polite"><b>{quick.entries.length ? cashMoney(quick.total) : "—"}</b></output>
+              <button className="hub-btn sm" type="button" disabled={busy || quick.total <= 0} onClick={() => {
+                setDirect(String(quick.total));
+                setAppliedQuick(quickText.trim());
+              }}>{appliedQuick ? "✓ Using quick count" : "✓ Use as cash counted"}</button>
+              {quickText !== "" && <button className="hub-btn sm" type="button" disabled={busy} onClick={() => editQuick("")}>✕ Clear amounts</button>}
+            </div>
+          </div>
           <div className="csh-direct">
             <label>
               <b>Total cash counted</b>
-              <input type="number" inputMode="decimal" min={0} placeholder="₹ type the total" aria-label="Total cash counted" value={direct} onChange={(e) => setDirect(e.target.value)} />
+              <input type="number" inputMode="decimal" min={0} placeholder="₹ type the total" aria-label="Total cash counted" value={direct} onChange={(e) => { setDirect(e.target.value); setAppliedQuick(""); }} />
             </label>
             <div className="hub-m">{usingDirect ? "Using the total you typed. The notes below are ignored. Clear it to count by notes." : "Type the total here, or count by notes below."}</div>
           </div>
@@ -587,6 +619,11 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
                 <h4>2 · Cash counted</h4>
                 {!saved ? (
                   <div className="rr"><span>Not saved yet</span><b>—</b></div>
+                ) : saved.quickCashText ? (
+                  <>
+                    {quickCashCount(saved.quickCashText).entries.map((entry, index) => <div key={index} className="rr csh-quick-saved"><span>{entry.label || `Amount ${index + 1}`}</span><b>{cashMoney(entry.amount)}</b></div>)}
+                    <div className="rr tot"><span>Total cash counted</span><b>{cashMoney(saved.counted)}</b></div>
+                  </>
                 ) : saved.denoms && (saved.denoms as Record<string, number>).direct ? (
                   <div className="rr"><span>Total typed directly</span><b>{rs(saved.counted)}</b></div>
                 ) : (
