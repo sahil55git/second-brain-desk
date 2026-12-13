@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countedTotal, logAmount, logWhat } from "../cashReport";
+import { countedTotal, logAmount, logWhat, quickCashCount } from "../cashReport";
 import { extrasDelta, extrasTyped, normalizeExtraLine, withUpiTaken, MEMO_LINES, type AppLine, type MemoLine, type MemoRow } from "../memoTotals";
 
 const blank = (): AppLine => ({ amount: 0, cash: 0, upi: 0, phonepe: 0, credit: 0, qty: 0 });
@@ -67,5 +67,23 @@ describe("server maths end to end (screenshot numbers)", () => {
     const adjusted = memoAdjustedCash(appSystemCash, a, withUpiTaken(memo, 6438)) + extrasDelta({ opening: 7036, otherIn: 0, ownerDraw: 0 }, 0);
     expect(adjusted).toBe(14701);
     expect(15020 - adjusted).toBe(319);
+  });
+});
+
+describe("quick cash count", () => {
+  it("adds subtotals and keeps note and coin labels", () => {
+    expect(quickCashCount("1000 - 100 note, 200 - coin\n500")).toEqual({
+      total: 1700,
+      entries: [{ amount: 1000, label: "100 note" }, { amount: 200, label: "coin" }, { amount: 500, label: "" }],
+    });
+  });
+  it("counts paise exactly and accepts an empty draft", () => {
+    expect(quickCashCount("0.10, 0.20").total).toBe(0.30);
+    expect(quickCashCount("   ")).toEqual({ total: 0, entries: [] });
+  });
+  it("rejects an invalid subtotal, a negative amount and totals above the cash count limit", () => {
+    for (const text of ["1000, coin", "-200", "1.001", "100000001"]) {
+      expect(quickCashCount(text)).toMatchObject({ total: 0, entries: [], error: expect.any(String) });
+    }
   });
 });

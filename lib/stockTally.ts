@@ -28,6 +28,15 @@ export interface TallyInput {
   today?: number | null;
   reportSale?: number | null;
   yesterdayOverride?: number | null;
+  stockAdded?: number | null;
+  stockOtherOut?: number | null;
+}
+
+export function stockKg(value: unknown): number | null {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  if (typeof value === "string" && !value.trim()) return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 && amount <= Number.MAX_SAFE_INTEGER / 1000 ? amount : null;
 }
 
 export interface PriorClosing {
@@ -40,17 +49,36 @@ export function tallyGap(c: StockProductComputed): number | null {
   return c.gap ?? c.diff ?? null;
 }
 export function isFlagged(c: StockProductComputed): boolean {
+  if (c.sale != null && c.sale < 0) return true;
   const g = tallyGap(c);
   return g !== null && Math.abs(g) >= STOCK_GAP_CHIP_THRESHOLD_KG;
+}
+
+/** Compare only rows with both measurements, and keep product gaps from cancelling each other. */
+export function stockComparisonTotals(products: StockProductComputed[]) {
+  let compared = 0;
+  let sale = 0;
+  let report = 0;
+  let gap = 0;
+  for (const product of products) {
+    if (product.sale == null || product.sale < 0 || product.reportSale == null || product.gap == null) continue;
+    compared += 1;
+    sale += product.sale;
+    report += product.reportSale;
+    gap += Math.abs(product.gap);
+  }
+  return { compared, sale, report, gap };
 }
 
 /** Computes every product exactly the way the Daily Closing desk does. */
 export function buildTally(prior: PriorClosing[], input: Record<string, TallyInput>, at: string | Date) {
   const rows = STOCK_PRODUCTS.map((p) => {
     const i = input[p.key] || {};
-    const num = (v: unknown) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
-    const y = getYesterdayStock(prior, p.key, at, num(i.yesterdayOverride));
-    const c = computeProductTally(p, num(i.today), num(i.reportSale), y.value, y.source);
+    const y = getYesterdayStock(prior, p.key, at, stockKg(i.yesterdayOverride));
+    const c = computeProductTally(p, stockKg(i.today), stockKg(i.reportSale), y.value, y.source, {
+      stockAdded: stockKg(i.stockAdded),
+      stockOtherOut: stockKg(i.stockOtherOut),
+    });
     return { key: p.key, label: p.label, kn: STOCK_KN[p.key] || p.label, hasReportSale: p.hasReportSale, computed: c, flagged: isFlagged(c) };
   });
   return {

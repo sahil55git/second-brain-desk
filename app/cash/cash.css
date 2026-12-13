@@ -146,3 +146,9 @@
 .csh-side.in .csh-pl.tot .amt { color: var(--h-g); } .csh-side.out .csh-pl.tot .amt { color: #e0705a; }
 .csh-exp.full { grid-column: 1 / -1; }
 @media (max-width: 760px) { .csh-paper { grid-template-columns: 1fr; } .csh-pl { grid-template-columns: 1fr 100px 80px; } }
+
+.csh-quick-count textarea { width: 100%; min-width: 0; padding: 8px; font: inherit; font-size: 16px; box-sizing: border-box; resize: vertical; color: inherit; background: var(--h-card); border: 1px solid var(--h-line); border-radius: 8px; }
+.csh-quick-count .stk-row { margin-top: 6px; flex-wrap: wrap; }
+.csh-quick-count output { font-variant-numeric: tabular-nums; margin-right: 6px; }
+.csh-quick-error { margin: 6px 0; color: var(--h-r); }
+.csh-quick-saved span { overflow-wrap: anywhere; }

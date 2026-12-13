@@ -86,3 +86,23 @@ html[data-skin] .tk-card.low, html[data-skin] .tk-card.over { background: color-
 html[data-skin] .stk-seg button:not(.on) { background: transparent; color: inherit; }
 html[data-skin] .tk-pop { background: linear-gradient(var(--sk-glass-solid), var(--sk-glass-solid)), var(--background); color: inherit; border: 1px solid var(--sk-edge); }
 html[data-skin] .tk-in { background: var(--sk-glass-2); color: inherit; }
+
+/* Manual tally sheet uses compact rows on larger screens and stacked fields on phones. */
+.stk-sheet { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.stk-sheet th, .stk-sheet td { border-bottom: 1px solid var(--h-line); padding: 10px 8px; text-align: left; }
+.stk-sheet thead th { background: color-mix(in srgb, var(--h-acc) 9%, var(--h-card)); color: var(--h-soft); font-size: 12px; }
+.stk-sheet th:first-child { width: 17%; }
+.stk-sheet td input { width: 100%; min-width: 0; min-height: 38px; padding: 7px 8px; font-size: 16px; }
+.stk-sheet-result { font-weight: 700; }
+.stk-sheet .stk-chip { white-space: normal; display: inline-block; }
+.stk-sheet-label { display: none; }
+.stk-sheet-help { margin: 10px 0; }
+@media (max-width: 760px) {
+  .stk-sheet, .stk-sheet tbody { display: block; }
+  .stk-sheet thead { display: none; }
+  .stk-sheet tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; border-top: 1px solid var(--h-line); padding: 10px 0; }
+  .stk-sheet th:first-child { grid-column: 1 / -1; width: auto; }
+  .stk-sheet th, .stk-sheet td { display: block; grid-column: span 2; border: 0; padding: 0; min-width: 0; }
+  .stk-sheet td.stk-sheet-move, .stk-sheet td.stk-sheet-result { grid-column: span 3; }
+  .stk-sheet-label { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 600; color: var(--h-soft); }
+}

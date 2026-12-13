@@ -48,6 +48,24 @@ export function countedTotal(direct: string | number | null | undefined, notesTo
   return { counted: notesTotal, usingDirect: false };
 }
 
+/** The first number is the subtotal in rupees. A label after a dash is kept as written. */
+export function quickCashCount(text: string): { total: number; entries: { amount: number; label: string }[]; error?: string } {
+  const invalid = (error: string) => ({ total: 0, entries: [], error });
+  if (text.length > 5000) return invalid("Use up to 5,000 characters for a quick cash count.");
+  const entries = [];
+  let totalPaise = 0;
+  for (const part of text.split(/[,\n]/)) {
+    if (!part.trim()) continue;
+    const match = /^(\d+)(?:\.(\d{1,2}))?(?:\s*[-–—]\s*(.+))?$/.exec(part.trim());
+    if (!match) return invalid("Check entry " + (entries.length + 1) + ". Use an amount or an amount followed by a dash and a label.");
+    const paise = Number(match[1]) * 100 + Number((match[2] || "").padEnd(2, "0"));
+    totalPaise += paise;
+    if (!Number.isSafeInteger(totalPaise) || totalPaise > 10_000_000_000) return invalid("Quick cash count exceeds the supported limit.");
+    entries.push({ amount: paise / 100, label: match[3]?.trim() ?? "" });
+  }
+  return { total: totalPaise / 100, entries };
+}
+
 export interface LogRow {
   id: string;
   line: string;

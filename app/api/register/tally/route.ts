@@ -12,6 +12,8 @@ import { cashGapFlag } from "@/lib/calculations";
 import { computeOpening, getUser, isValidDate, loadConfig, movementsFor } from "@/lib/registerServer";
 import { DENOMINATIONS, businessDate, cashCutoffMs, denominationTotal, toClosingBuckets, type RegisterEntryLike } from "@/lib/register";
 import { loadMemoView } from "@/lib/memoServer";
+import { quickCashCount } from "@/lib/cashReport";
+import { postingLock } from "@/lib/posting";
 
 export async function POST(req: NextRequest) {
   const user = await getUser(req);
@@ -30,6 +32,15 @@ export async function POST(req: NextRequest) {
   if (!user.isOwner && body.date < businessDate(Date.now() - 86400000)) {
     return NextResponse.json({ error: "Staff can enter today's or yesterday's cash count. Ask the owner for older days." }, { status: 403 });
   }
+  const date: string = body.date;
+  if (body.quickCashText !== undefined && typeof body.quickCashText !== "string") {
+    return NextResponse.json({ error: "Quick cash count must be text." }, { status: 400 });
+  }
+  const quickCashText = typeof body.quickCashText === "string" ? body.quickCashText.trim() : "";
+  const quick = quickCashText ? quickCashCount(quickCashText) : null;
+  if (quick && (quick.error || quick.total <= 0)) {
+    return NextResponse.json({ error: quick.error || "Enter a positive cash count." }, { status: 400 });
+  }
   const denoms: Record<string, number> = {};
   for (const d of DENOMINATIONS) {
     const n = Math.max(0, Math.floor(Number(body.denoms?.[String(d)]) || 0));
@@ -37,7 +48,7 @@ export async function POST(req: NextRequest) {
   }
   const coins = Math.max(0, Number(body.coins) || 0);
   // A typed "total cash counted" replaces the note-by-note addition (notes are then not needed).
-  const directIn = Math.round((Number(body.directInr) || 0) * 100) / 100;
+  const directIn = quick?.total ?? Math.round((Number(body.directInr) || 0) * 100) / 100;
   const direct = directIn > 0 && directIn <= 100_000_000 ? directIn : 0;
   const counted = direct > 0 ? direct : denominationTotal(denoms, coins);
 
@@ -68,46 +79,30 @@ export async function POST(req: NextRequest) {
     const { diff, flagged } = gap;
     // If a stock-only row already exists for this session (stock tally taken
     // first), fill in its cash instead of creating a second row.
-    const stockOnly = await prisma.dailyClosing.findFirst({
-      where: { date: body.date, session, source: "register-stock" },
-      orderBy: { createdAt: "desc" },
-    });
-    const logCount = async () => {
-      await prisma.cashTallyLog.create({ data: { date: body.date, line: "COUNT", action: "SAVE", amountInr: counted, session, note: direct > 0 ? "typed total" : "counted by notes", enteredByName: user.name } }).catch(() => undefined);
-    };
-    if (stockOnly) {
-      const upd = await prisma.dailyClosing.update({
-        where: { id: stockOnly.id },
-        data: {
-          ...buckets,
-          createdAt: countedAt,
-          counterCashInr: counted,
-          systemCashInr: systemCash,
-          cashDiffInr: diff,
-          cashMismatch: flagged,
-          denoms: { ...denoms, coins, ...(direct > 0 ? { direct } : {}) } as Prisma.InputJsonValue,
-          source: "register",
-        },
+    const storedDenoms = { ...denoms, coins, ...(direct > 0 ? { direct } : {}), ...(quickCashText ? { quickCashText } : {}) } as Prisma.InputJsonValue;
+    const row = await prisma.$transaction(async (tx) => {
+      await postingLock(tx, `stock-tally:${date}:${session}`);
+      const stockOnly = await tx.dailyClosing.findFirst({
+        where: { date, session, source: "register-stock" },
+        orderBy: { createdAt: "desc" },
       });
-      await logCount();
-      return upd;
-    }
-    const created = await prisma.dailyClosing.create({
-      data: {
-        date: body.date,
-        session,
+      const data = {
         ...buckets,
+        createdAt: countedAt,
         counterCashInr: counted,
         systemCashInr: systemCash,
         cashDiffInr: diff,
         cashMismatch: flagged,
-        denoms: { ...denoms, coins, ...(direct > 0 ? { direct } : {}) } as Prisma.InputJsonValue,
+        denoms: storedDenoms,
         source: "register",
-        createdAt: countedAt,
-      },
+      };
+      return stockOnly
+        ? tx.dailyClosing.update({ where: { id: stockOnly.id }, data })
+        : tx.dailyClosing.create({ data: { date, session, ...data } });
     });
-    await logCount();
-    return created;
+    const note = quick ? "quick cash count" : direct > 0 ? "typed total" : "counted by notes";
+    await prisma.cashTallyLog.create({ data: { date, line: "COUNT", action: "SAVE", amountInr: counted, session, note, enteredByName: user.name } }).catch(() => undefined);
+    return row;
   });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
   return NextResponse.json({ data: result.data }, { status: 201 });
