@@ -64,13 +64,13 @@ it.runIf(enabled)("protects all review writes, checks current dates, records aud
  expect(snapshot.history.filter(x=>x.slot==="Evening"&&x.summary.date===today)).toHaveLength(1);
  const report=await manager(req());
  expect(report.headers.get("cache-control")).toContain("no-store");
- const id=snapshot.actions[0].id;
- const mark={action:"check",day:today,id,checked:true};
+ const actionId=snapshot.actions[0].id;
+ const mark={action:"check",day:today,id:actionId,checked:true};
  expect((await manage(req(mark))).status).toBe(200);
- expect((await readManager(owner.id)).actions.find(x=>x.id===id)?.checked).toBeTruthy();
- expect((await readManager("different-owner")).actions.find(x=>x.id===id)?.checked).toBeNull();
+ expect((await readManager(owner.id)).actions.find(x=>x.id===actionId)?.checked).toBeTruthy();
+ expect((await readManager("different-owner")).actions.find(x=>x.id===actionId)?.checked).toBeNull();
  expect((await manage(req({...mark,checked:false}))).status).toBe(200);
- expect((await readManager(owner.id)).actions.find(x=>x.id===id)?.checked).toBeNull();
+ expect((await readManager(owner.id)).actions.find(x=>x.id===actionId)?.checked).toBeNull();
  expect((await manage(req({...pref,config:{...config,scheduled:false}}))).status).toBe(200);
  expect(await capture(evening-8*3600000)).toBe("paused");
  await prisma.user.update({where:{id:owner.id},data:{active:false}});
