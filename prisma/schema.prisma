@@ -368,6 +368,9 @@ model JobWorkIntake {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+  @@index([settledAt])
 }
 
 // One row per business day: the oil and cake the job-work crushing actually
@@ -424,6 +427,9 @@ model DailyClosing {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([session, date, createdAt])
+  @@index([date, createdAt])
 }
 
 // Manufacturing — self-crushing barrel/batch yield tracking (plan doc,

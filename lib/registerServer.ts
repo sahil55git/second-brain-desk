@@ -62,6 +62,11 @@ export async function movementsFor(date: string, until?: string) {
     prisma.registerEntry.findMany({ where: { date: until ? { gte: date, lt: until } : date }, orderBy: { createdAt: "asc" } }),
     prisma.jobWorkIntake.findMany({
       where: { OR: [{ createdAt: { gte: start, lt: end } }, { settledAt: { gte: start, lt: end } }] },
+      select: {
+        cakeOwnership: true, advanceCustomerInr: true, advanceAutoInr: true, advanceGiven: true,
+        settled: true, settlementAmountInr: true, settlementMode: true, settledAt: true,
+        createdAt: true, notes: true,
+      },
     }),
   ]);
   const s = start.getTime();

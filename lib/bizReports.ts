@@ -521,17 +521,32 @@ export function adjustmentReport(d: BizData, s: DateSpan) {
 }
 
 export function stockReport(d: BizData, asOf: string) {
+  // Walk each ledger once. Preserve line order and round only the final totals.
+  const incoming = new Map<string, number>();
+  const outgoing = new Map<string, number>();
+  const corrections = new Map<string, number>();
+  for (const a of d.adjustments || []) {
+    if (a.date <= asOf) corrections.set(a.itemId, (corrections.get(a.itemId) ?? 0) + a.qtyDelta);
+  }
+  for (const bill of d.purchases) {
+    if (bill.date > asOf) continue;
+    for (const line of bill.lineItems || []) {
+      if (line.itemId) incoming.set(line.itemId, (incoming.get(line.itemId) ?? 0) + line.qty);
+    }
+  }
+  for (const invoice of d.sales) {
+    if (invoice.date > asOf) continue;
+    for (const line of invoice.lineItems || []) {
+      const kept = line.qty - (line.returnedQty ?? 0);
+      if (line.itemId) outgoing.set(line.itemId, (outgoing.get(line.itemId) ?? 0) + kept);
+    }
+  }
   const items = d.items
     .filter((i) => i.active)
     .map((i) => {
-      let inQty = 0,
-        outQty = 0,
-        adjustQty = 0;
-      // Stock corrections are their own entries; each one moves the book by its signed delta.
-      for (const a of d.adjustments || []) if (a.itemId === i.id && a.date <= asOf) adjustQty += a.qtyDelta;
-      for (const b of d.purchases) if (b.date <= asOf) for (const l of b.lineItems || []) if (l.itemId === i.id) inQty += l.qty;
-      // Refunded quantities go back into stock, so only the kept quantity is out.
-      for (const x of d.sales) if (x.date <= asOf) for (const l of x.lineItems || []) if (l.itemId === i.id) outQty += l.qty - (l.returnedQty ?? 0);
+      const inQty = incoming.get(i.id) ?? 0;
+      const outQty = outgoing.get(i.id) ?? 0;
+      const adjustQty = corrections.get(i.id) ?? 0;
       const book = i.openingStockQty + inQty - outQty + adjustQty;
       return {
         id: i.id,
