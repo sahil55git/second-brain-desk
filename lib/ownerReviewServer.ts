@@ -11,8 +11,7 @@ import { loadMandi } from "./mandiServer";
 import { cashReport } from "./bizReports";
 import { snapshot } from "./ownerTools";
 
-export async function ownerReview(days:number,username:string){
- const now=Date.now();
+export async function ownerReview(days:number,username:string,now=Date.now()){
  const {d:raw,today}=await loadYear(now);
  const from=shiftDay(today,1-days);
  const d:typeof raw=JSON.parse(JSON.stringify(raw));

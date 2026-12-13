@@ -155,7 +155,7 @@ function Camera(p:Props){
 }
 function Manager({v}:{v:Review}){
  const [answer,set]=useState("");
- return <><section><h2>Owner priorities · {v.today}</h2>
+ return <><section><h2>Owner priorities · {v.today}</h2><a href="/command/manager">☀ Open checklist and scheduled summaries</a>
  <p>{v.view.brief}</p><p>Selected period · {v.report.overlaps.length} potential duplicate invoices, {v.report.movements.filter(x=>!x.candidates.length).length} tank drops without a concurrent sale, {v.lots.filter(l=>l.review).length} flagged batches.</p>
  {v.view.alerts.slice(0,6).map(a=><p key={a.id} className="rDanger">{a.message}</p>)}
  <p>{v.work.length} visible due tasks · {v.open.filter(o=>o.status==="late").length} visible late purchase orders.</p>
@@ -195,7 +195,12 @@ export default function ReviewDesk(){
   }catch(e){msg((e instanceof Error?e.message:"Refresh failed.")+" Check the last refresh time before relying on the figures.")}
   finally{wait(false)}
  }
- useEffect(()=>{void load(30)},[]);
+ useEffect(()=>{
+  const area=new URLSearchParams(location.search).get("area");
+  const selected=area?tabs.indexOf(area):-1;
+  if(selected>=0)tab(selected);
+  void load(selected>=0?1:30);
+ },[]);
  const reload=()=>void load(v?.days||30);
  const save:Save=async(kind,key,value)=>{if(v&&!busy)await load(v.days,{today:v.today,kind,key,value,days:v.days})};
  const Screen=[Profit,Exceptions,Buying,Manufacturing,Accounts,Staff,Customers,Broker,Camera,Manager,Offline,Branches][index];
