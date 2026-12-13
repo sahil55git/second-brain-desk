@@ -122,14 +122,15 @@ export function normalizeUpiLine(raw: unknown): { line: UpiLine; amountInr: numb
   return { line: r.line, amountInr: Math.round(amt * 100) / 100 };
 }
 
-/** Cash lines typed in the tally only: opening cash (replaces the app's computed opening), other cash in, owner withdraw. */
-export const EXTRA_LINES = ["OPENING", "OTHER_IN", "OWNER_DRAW"] as const;
+/** Additional figures typed in the cash tally only. */
+export const EXTRA_LINES = ["OPENING", "OTHER_IN", "OWNER_DRAW", "CREDIT_SALE"] as const;
 export type ExtraLine = (typeof EXTRA_LINES)[number];
 export const isExtraLine = (v: unknown): v is ExtraLine => typeof v === "string" && (EXTRA_LINES as readonly string[]).includes(v);
 export const EXTRA_META: Record<ExtraLine, { icon: string; en: string }> = {
   OPENING: { icon: "🌅", en: "Opening cash" },
   OTHER_IN: { icon: "➕", en: "Cash in (other)" },
   OWNER_DRAW: { icon: "🧔", en: "Owner withdraw" },
+  CREDIT_SALE: { icon: "📒", en: "Credit sales (unpaid)" },
 };
 
 export function normalizeExtraLine(raw: unknown): { line: ExtraLine; amountInr: number } | null {

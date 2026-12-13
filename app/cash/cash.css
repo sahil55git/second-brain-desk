@@ -152,3 +152,14 @@
 .csh-quick-count output { font-variant-numeric: tabular-nums; margin-right: 6px; }
 .csh-quick-error { margin: 6px 0; color: var(--h-r); }
 .csh-quick-saved span { overflow-wrap: anywhere; }
+
+.csh-inline-panel { margin-top: 12px; scroll-margin-top: 72px; }
+.csh-inline-panel[hidden] { display: none; }
+.csh-inline-tools { display: flex; justify-content: flex-end; }
+.csh-history-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.csh-history-grid h4 { margin: 0 0 8px; }
+.csh-history-metrics { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; }
+.csh-history-metrics div { min-width: 85px; }
+.csh-history-metrics dt { color: var(--h-soft); font-size: 12px; }
+.csh-history-metrics dd { margin: 0; font-size: 19px; font-weight: 700; }
+@media (max-width: 760px) { .csh-history-grid { grid-template-columns: minmax(0, 1fr); } }

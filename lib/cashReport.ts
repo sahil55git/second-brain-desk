@@ -29,9 +29,10 @@ export function buildChecklist(i: ChecklistInput): CheckItem[] {
   for (const r of i.sheet.rows) {
     const m = SHEET_META[r.line];
     const label = `${m.icon} ${m.en}`;
-    const filled = r.memo !== null || r.app > 0;
+    const amount = r.line === "CREDIT_SALE" ? i.sheet.creditSales : r.used;
+    const filled = r.memo !== null || (r.line === "CREDIT_SALE" ? amount : r.app) > 0;
     const must = r.line === "OPENING" || r.line === "SALE";
-    out.push({ key: r.line, label, status: filled ? "ok" : must ? "miss" : "none", note: filled ? `${rs(r.used)}${r.memo !== null ? " typed" : " from entries"}` : must ? "not filled — type it" : "nothing (₹0)" });
+    out.push({ key: r.line, label, status: filled ? "ok" : must ? "miss" : "none", note: filled ? `${rs(amount)}${r.memo !== null ? " typed" : " from entries"}` : must ? "not filled — type it" : "nothing (₹0)" });
   }
   const saleTyped = used("SALE").memo !== null;
   const upiDone = i.sheet.upi.gpayTyped || i.sheet.upi.phonepeTyped;

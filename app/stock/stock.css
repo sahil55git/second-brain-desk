@@ -106,3 +106,5 @@ html[data-skin] .tk-in { background: var(--sk-glass-2); color: inherit; }
   .stk-sheet td.stk-sheet-move, .stk-sheet td.stk-sheet-result { grid-column: span 3; }
   .stk-sheet-label { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 600; color: var(--h-soft); }
 }
+
+.stk-saved-opening { display: block; color: var(--h-soft); font-size: 11px; margin-bottom: 4px; overflow-wrap: anywhere; }

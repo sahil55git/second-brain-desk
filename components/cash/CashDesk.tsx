@@ -6,14 +6,19 @@
 // replaces the app's figure for that line — never added on top — so nothing is counted twice.
 // The server works the same sheet out (lib/cashSheet.ts); saving a count stores that expected cash.
 import ShareButton from "@/components/share/ShareButton";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { DENOMINATIONS, businessDate, denominationTotal } from "@/lib/register";
 import { useLauncher } from "@/components/launcher/LauncherProvider";
 import { SHEET_LINES, SHEET_META, buildSheet, type AppLineCash, type Sheet, type SheetLine, type TypedLine } from "@/lib/cashSheet";
+import { isExtraLine } from "@/lib/memoTotals";
 import { buildChecklist, countedTotal, logAmount, logWhat, quickCashCount, type LogRow } from "@/lib/cashReport";
 import { TANKS, fillPct, tankFigures, tankStatus } from "@/lib/stockTanks";
 import { mergeScaleReports, soldByStockKey, type ScaleLine, type ScaleReport } from "@/lib/scaleReport";
 import { preparePhoto } from "@/lib/proofClient";
+
+const ManualStockDesk = dynamic(() => import("@/components/stock/StockDesk"), { loading: () => <p className="hub-m" role="status">Loading stock entry…</p> });
+const TallyHistory = dynamic(() => import("./TallyHistory"), { loading: () => <p className="hub-m" role="status">Loading reports…</p> });
 
 type Session = "AFTERNOON" | "NIGHT";
 type UpiKey = "UPI_GPAY" | "UPI_PHONEPE";
@@ -56,13 +61,15 @@ interface CashApi {
   log: LogRow[];
 }
 interface StockApiLite {
+  date: string;
   sessions: Record<Session, { stock?: Record<string, { today?: number | null }> } | null>;
 }
 const ENTRY_TILES: [string, string, string][] = [
   ["sale", "💰", "Sale"],
+  ["credit", "📒", "Credit sale (Udhaar)"],
   ["purchase", "🛒", "Purchase"],
   ["expense", "🧾", "Expense"],
-  ["udhaar", "🙌", "Udhaar in"],
+  ["udhaar", "🙌", "Collect old dues"],
   ["payment", "💸", "Payment out"],
   ["jobwork", "🌾", "Job-work"],
   ["pigmee", "🏦", "Pigmee"],
@@ -80,7 +87,7 @@ const dayMinus = (n: number) => businessDate(Date.now() - n * 86400000);
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const logTime = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const int = (v: string | undefined) => parseInt(v || "", 10) || 0;
-const EMPTY_TYPED = (): Record<SheetLine | UpiKey, string> => ({ OPENING: "", SALE: "", UDHAAR: "", OTHER_IN: "", PURCHASE: "", EXPENSE: "", JOBWORK: "", SALARY: "", OWNER_DRAW: "", UPI_GPAY: "", UPI_PHONEPE: "" });
+const EMPTY_TYPED = (): Record<SheetLine | UpiKey, string> => ({ OPENING: "", SALE: "", UDHAAR: "", OTHER_IN: "", PURCHASE: "", EXPENSE: "", JOBWORK: "", SALARY: "", OWNER_DRAW: "", CREDIT_SALE: "", UPI_GPAY: "", UPI_PHONEPE: "" });
 
 export default function CashDesk({ initialDate, initialSession }: { initialDate?: string; initialSession?: Session }) {
   const today = businessDate(Date.now());
@@ -99,7 +106,16 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
   const [err, setErr] = useState<string | null>(null);
   const backDated = date < today;
   const { openPop, embedded } = useLauncher();
-  const [stockApi, setStockApi] = useState<StockApiLite | null>(null);
+  const [loadedStock, setStockApi] = useState<StockApiLite | null>(null);
+  const stockApi = loadedStock?.date === date ? loadedStock : null;
+  const stockLoadSeq = useRef(0);
+  const stockDate = useRef(date);
+  const [stockEntryOpen, setStockEntryOpen] = useState<boolean | null>(null);
+  const [historyOpen, setHistoryOpen] = useState<boolean | null>(null);
+  const stockEntryRef = useRef<HTMLDivElement>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
+  const stockOpener = useRef<HTMLButtonElement | null>(null);
+  const historyOpener = useRef<HTMLButtonElement | null>(null);
   const [typed, setTyped] = useState(EMPTY_TYPED);
   const [saleFromScale, setSaleFromScale] = useState(false);
   const [hand, setHand] = useState({ countedBy: "", handedTo: "" });
@@ -122,15 +138,25 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
     load();
   }, [load]);
   const loadStock = useCallback(async () => {
+    if (stockDate.current !== date) return;
+    const request = ++stockLoadSeq.current;
     try {
       const r = await fetch(`/api/register/stock?date=${date}`);
       const j = await r.json();
-      if (r.ok) setStockApi(j.data);
+      if (r.ok && request === stockLoadSeq.current && stockDate.current === date) setStockApi(j.data);
     } catch {}
   }, [date]);
   useEffect(() => {
+    stockDate.current = date;
     loadStock();
-  }, [loadStock]);
+  }, [date, loadStock]);
+  useEffect(() => {
+    if (stockEntryOpen) stockEntryRef.current?.focus();
+  }, [stockEntryOpen]);
+  useEffect(() => {
+    if (historyOpen) historyRef.current?.focus();
+  }, [historyOpen]);
+
   // When an entry window (pop) closes, the numbers here refresh.
   useEffect(() => {
     const again = () => {
@@ -207,7 +233,7 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
   async function saveSheet() {
     if (!pending.length) return;
     const lines = pending.filter((k) => MEMO_DB_LINES.has(k)).map((k) => ({ line: k, amountInr: fnum(typed[k]), cashInr: "", source: k === "SALE" && saleFromScale ? "scale-scan" : "typed" }));
-    const extras = pending.filter((k) => k === "OPENING" || k === "OTHER_IN" || k === "OWNER_DRAW").map((k) => ({ line: k, amountInr: fnum(typed[k]) }));
+    const extras = pending.filter(isExtraLine).map((k) => ({ line: k, amountInr: fnum(typed[k]) }));
     const upi = pending.filter((k) => k === "UPI_GPAY" || k === "UPI_PHONEPE").map((k) => ({ line: k, amountInr: fnum(typed[k]) }));
     const ok = await post({ lines, extras, upi }, `Saved ${pending.length} figure${pending.length > 1 ? "s" : ""} in the cash tally. The register, stock, GST and party reports are not changed.`);
     if (ok) {
@@ -322,7 +348,11 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
     });
   })();
 
-  const openEntry = (key: string, label: string) => (embedded ? (window.location.href = `/register?open=${key}`) : openPop({ title: label, url: `/register?open=${key}&embed=1`, kind: "Function" }));
+  const openEntry = (key: string, label: string) => {
+    const url = `/register?open=${key}&date=${date}`;
+    if (embedded) window.location.href = url;
+    else openPop({ title: label, url: `${url}&embed=1`, kind: "Function" });
+  };
   const usedNote = (r: Sheet["rows"][number]) =>
     r.memo === null ? (r.line === "OPENING" ? "last closing" : "from the app") : r.line === "SALE" && r.upiOff > 0 ? `${rs(r.memo)} − UPI ${rs(r.upiOff)}` : "memo sheet";
   const reportRows = (s: Sheet, dir: "in" | "out") => s.rows.filter((r) => r.dir === dir);
@@ -337,7 +367,8 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
         <nav className="hub-links">
           <button className="hub-btn" style={{ background: "var(--h-acc)", color: "#fff" }} onClick={() => setShowTiles((v) => !v)}>➕ New entry</button>
           <button className="hub-btn" onClick={newCount}>🔄 New count</button>
-          <a className="hub-btn" href={`/stock?date=${date}&session=${session}`}>📦 Stock tally</a>
+          <button type="button" className="hub-btn" aria-controls="cash-stock-entry" aria-expanded={Boolean(stockEntryOpen)} onClick={(event) => { stockOpener.current = event.currentTarget; setStockEntryOpen(true); if (stockEntryOpen) stockEntryRef.current?.focus(); }}>📦 Manual stock entry</button>
+          <button type="button" className="hub-btn" aria-controls="cash-tally-history" aria-expanded={Boolean(historyOpen)} onClick={(event) => { historyOpener.current = event.currentTarget; setHistoryOpen(true); if (historyOpen) historyRef.current?.focus(); }}>🗓️ Previous reports</button>
           <a className="hub-btn" href="/tallies">🧮 All tallies</a>
           <a className="hub-btn" href="/register">📒 Quick Register</a>
         </nav>
@@ -392,6 +423,15 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
         </div>
       </div>
 
+      <div id="cash-stock-entry" className="csh-inline-panel" ref={stockEntryRef} tabIndex={-1} role="region" aria-label="Manual stock entry" hidden={!stockEntryOpen}>
+        <div className="csh-inline-tools"><button className="hub-btn sm" type="button" onClick={() => { setStockEntryOpen(false); stockOpener.current?.focus(); }}>✕ Close stock entry</button></div>
+        {stockEntryOpen !== null && <ManualStockDesk key={`${date}:${session}`} initialDate={date} initialSession={session} entryOnly onSaved={() => { void loadStock(); }} />}
+      </div>
+      <div id="cash-tally-history" className="csh-inline-panel" ref={historyRef} tabIndex={-1} role="region" aria-label="Previous tally reports" hidden={!historyOpen}>
+        <div className="csh-inline-tools"><button className="hub-btn sm" type="button" onClick={() => { setHistoryOpen(false); historyOpener.current?.focus(); }}>✕ Close reports</button></div>
+        {historyOpen !== null && <TallyHistory initialDate={date < today ? date : dayMinus(1)} initialSession={session} />}
+      </div>
+
       {/* ---- 1. the cash tally sheet ---- */}
       <section className="hub-card" style={{ marginTop: 12 }}>
         <div className="hub-card-head">
@@ -415,19 +455,22 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
           <div className="csh-paper">
             {(["in", "out"] as const).map((dir) => (
               <div key={dir} className={`csh-side ${dir}`}>
-                <div className={`csh-sec ${dir}`}>{dir === "in" ? "＋ CASH IN" : "－ CASH OUT"}</div>
+                <div className={`csh-sec ${dir}`}>{dir === "in" ? "＋ CASH IN" : "－ CASH OUT & ADJUSTMENTS"}</div>
                 {live.rows.filter((r) => r.dir === dir).map((r) => {
                   const m = SHEET_META[r.line];
                   const sv = savedSheet?.rows.find((x) => x.line === r.line);
                   const isTyped = typed[r.line].trim() !== "";
+                  const isCredit = r.line === "CREDIT_SALE";
+                  const inApp = isCredit ? api.sheetApp.CREDIT_SALE.amount : r.app;
+                  const creditOnly = isCredit && live.rows.find((line) => line.line === "SALE")?.memo == null;
                   return (
                     <div key={r.line} className={`csh-pl${isTyped ? " typing" : ""}`}>
-                      <span className="nm"><b>{m.icon} {m.en}</b><small>{r.memo === null && !isTyped ? (r.line === "OPENING" ? `last closing ${rs(r.app)}` : `from entries ${rs(r.app)}`) : sv?.memo != null && !isTyped ? `typed by ${sv.by || "—"}${sv.at ? " · " + hm(sv.at) : ""}` : "not saved yet"}</small></span>
+                      <span className="nm"><b>{m.icon} {m.en}</b><small>{r.memo === null && !isTyped ? (r.line === "OPENING" ? `last closing ${rs(r.app)}` : `from entries ${rs(inApp)}`) : sv?.memo != null && !isTyped ? `typed by ${sv.by || "—"}${sv.at ? " · " + hm(sv.at) : ""}` : "not saved yet"}</small>{creditOnly && <small>{rs(live.creditSales)} unpaid · already excluded from app cash sales</small>}</span>
                       <span className="csh-in">
-                        <input type="number" inputMode="decimal" min={0} placeholder={sv?.memo != null ? String(sv.memo) : String(Math.round(r.app) || "₹")} aria-label={m.en} value={typed[r.line]} onChange={(e) => setTyped({ ...typed, [r.line]: e.target.value })} />
+                        <input type="number" inputMode="decimal" min={0} placeholder={sv?.memo != null ? String(sv.memo) : String(inApp || "₹")} aria-label={m.en} value={typed[r.line]} onChange={(e) => setTyped({ ...typed, [r.line]: e.target.value })} />
                         {sv?.memo != null && !isTyped ? <button type="button" className="hub-btn sm" title="Remove — use the entries figure" onClick={() => clearLine(r.line)}>✕</button> : null}
                       </span>
-                      <b className="amt">{rs(r.used)}</b>
+                      <b className="amt">{creditOnly ? "—" : rs(r.used)}</b>
                     </div>
                   );
                 })}
@@ -446,7 +489,7 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
                       </div>
                     );
                   })}
-                <div className="csh-pl tot"><span>{dir === "in" ? "Total cash in" : "Total cash out"}</span><span /><b className="amt">{rs(dir === "in" ? live.totalIn : live.totalOut)}</b></div>
+                <div className="csh-pl tot"><span>{dir === "in" ? "Total cash in" : "Total out & adjustments"}</span><span /><b className="amt">{rs(dir === "in" ? live.totalIn : live.totalOut)}</b></div>
               </div>
             ))}
             <div className="csh-exp full"><span>Cash that should be in the drawer <small>(total in − total out)</small></span><b>{rs(live.expected)}</b></div>
@@ -459,7 +502,7 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
             {pending.length ? `✓ Save ${pending.length} figure${pending.length > 1 ? "s" : ""}` : "Type a figure to save"}
           </button>
           {pending.length > 0 && <button className="hub-btn sm" onClick={() => { setTyped(EMPTY_TYPED()); setSaleFromScale(false); }}>Undo typing</button>}
-          <span className="hub-m">Like the paper sheet: Sales = whole day&apos;s sales on the left; UPI received goes on the right.</span>
+          <span className="hub-m">Enter gross billed Sales, including unpaid bills. The tally deducts UPI and Credit sales. Use the Credit sales box to enter the full unpaid portion of that Sales total. Record cash collected later under Collect old dues.</span>
         </div>
       </section>
 
@@ -553,7 +596,7 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
         <div className="hub-card-head">
           <h3>📦 Stock right now</h3>
           <div className="hr stk-row">
-            <button className="hub-btn sm" onClick={() => (embedded ? (window.location.href = `/stock?date=${date}&session=${session}`) : openPop({ title: "Stock tally", url: `/stock?date=${date}&session=${session}&embed=1`, kind: "App" }))}>Count stock now</button>
+            <button type="button" className="hub-btn sm" aria-controls="cash-stock-entry" aria-expanded={Boolean(stockEntryOpen)} onClick={(event) => { stockOpener.current = event.currentTarget; setStockEntryOpen(true); if (stockEntryOpen) stockEntryRef.current?.focus(); }}>✍️ Manual stock entry</button>
             <a className="hub-btn sm" href={`/stock?date=${date}&session=${session}`}>Open full stock tally</a>
           </div>
         </div>
@@ -606,11 +649,11 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
                 <h4>1 · How the drawer cash is made</h4>
                 {(["in", "out"] as const).map((dir) => (
                   <div key={dir}>
-                    {reportRows(savedSheet, dir).map((r) => (
+                    {reportRows(savedSheet, dir).filter((r) => r.line !== "CREDIT_SALE" || r.used > 0).map((r) => (
                       <div key={r.line} className="rr"><span>{dir === "in" ? "＋" : "－"} {SHEET_META[r.line].en} <small>· {usedNote(r)}</small></span><b>{rs(r.used)}</b></div>
                     ))}
                     {dir === "out" && savedSheet.upiOut > 0 && <div className="rr"><span>－ UPI received <small>· GPay {rs(savedSheet.upi.gpay)} + PhonePe {rs(savedSheet.upi.phonepe)}</small></span><b>{rs(savedSheet.upiOut)}</b></div>}
-                    <div className="rr tot"><span>{dir === "in" ? "Total cash in" : "Total cash out"}</span><b>{rs(dir === "in" ? savedSheet.totalIn : savedSheet.totalOut)}</b></div>
+                    <div className="rr tot"><span>{dir === "in" ? "Total cash in" : "Total out & adjustments"}</span><b>{rs(dir === "in" ? savedSheet.totalIn : savedSheet.totalOut)}</b></div>
                   </div>
                 ))}
                 <div className="rr tot big"><span>Cash that should be in the drawer</span><b>{rs(savedSheet.expected)}</b></div>
@@ -639,6 +682,7 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
                 <h4 style={{ marginTop: 10 }}>3 · UPI, scale and handover</h4>
                 <div className="rr"><span>📱 Shop GPay</span><b>{rs(savedSheet.upi.gpay)}</b></div>
                 <div className="rr"><span>🟣 Owner PhonePe</span><b>{rs(savedSheet.upi.phonepe)}</b></div>
+                <div className="rr"><span>📒 Credit sales (unpaid)</span><b>{rs(savedSheet.creditSales)}</b></div>
                 <div className="rr"><span>⚖️ Scale report</span><b>{api.scale ? `${api.scale.totalKg ?? "?"} kg · ${api.scale.totalInr != null ? rs(api.scale.totalInr) : "?"}` : "not scanned"}</b></div>
                 {stockCards.filter((c) => c.kg != null).map((c) => <div key={c.key} className="rr"><span>Stock · {c.name}</span><b>{c.kg!.toLocaleString("en-IN")} kg{c.low ? " · LOW" : ""}</b></div>)}
                 <div className="rr"><span>Counted by → handed to</span><b>{api.handovers?.[session] ? `${api.handovers[session]!.countedBy} → ${api.handovers[session]!.handedTo}` : "not saved"}</b></div>
@@ -679,7 +723,7 @@ export default function CashDesk({ initialDate, initialSession }: { initialDate?
                 <button className={scanOut.net ? "on" : ""} onClick={() => setScanOut({ ...scanOut, net: true })}>Without tax {rs(scanOut.report.totalInr - scanOut.report.taxInr)}</button>
               )}
             </div>
-            <div className="hub-m">The report does not say cash or UPI. Type the GPay / PhonePe totals in the UPI rows; they are taken off the cash Sales.</div>
+            <div className="hub-m">Enter UPI and any unpaid amount included in the report in the corresponding tally rows. Both are deducted from billed Sales.</div>
             <button className="hub-btn" style={{ background: "var(--h-g)", color: "#fff" }} disabled={busy || (!scanOut.report.lines.length && scanOut.report.totalInr == null)} onClick={useScale}>✓ Use these numbers</button>
           </div>
         </div>

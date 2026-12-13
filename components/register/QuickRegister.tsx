@@ -659,6 +659,7 @@ export default function QuickRegister({ pos: startPos = false }: { pos?: boolean
   const deepRef = useRef(false);
   const openByKey: Record<string, () => void> = {
     sale: () => setSheet({ t: "entry", kind: "SALE" }),
+    credit: () => setSheet({ t: "entry", kind: "SALE", init: { mode: "CREDIT" } }),
     crush: () => setSheet({ t: "fresh" }),
     udhaar: () => setSheet({ t: "entry", kind: "UDHAAR_IN" }),
     purchase: () => setSheet({ t: "entry", kind: "PURCHASE" }),

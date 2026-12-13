@@ -47,10 +47,11 @@ export async function POST(req: NextRequest) {
       ...extraLines.map((x: { line: string; amountInr: number }) => ({ date, line: x.line, action: "SAVE", amountInr: x.amountInr, prevInr: prevOf(x.line), enteredByName: user.name })),
     ];
     for (const x of extraLines) {
+      const cashInr = x.line === "CREDIT_SALE" ? 0 : x.amountInr;
       await prisma.cashMemoTotal.upsert({
         where: { date_line: { date, line: x.line } },
-        create: { date, line: x.line, amountInr: x.amountInr, cashInr: x.amountInr, source: "typed", enteredByName: user.name },
-        update: { amountInr: x.amountInr, cashInr: x.amountInr, source: "typed", enteredByName: user.name },
+        create: { date, line: x.line, amountInr: x.amountInr, cashInr, source: "typed", enteredByName: user.name },
+        update: { amountInr: x.amountInr, cashInr, source: "typed", enteredByName: user.name },
       });
     }
     for (const l of lines) {
