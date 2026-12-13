@@ -3,7 +3,7 @@
 // components/insights/InsightsDesk.tsx, tested in lib/__tests__/insights.test.ts.
 import type { BizData, RegisterRow } from "@/lib/bizReports";
 import { computeBarrelYield } from "@/lib/mfgCalculations";
-import { normalizeFreshCrush } from "@/lib/register";
+import { normalizeFreshCrush, postedEntries } from "@/lib/register";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -148,7 +148,8 @@ export function runOut(d: BizData, today: string, lowDays = 7): RunOut[] {
   const counts = d.closings
     .filter((c) => c.stock && Object.keys(c.stock).length && c.date <= today)
     .sort((a, b) => (a.date === b.date ? (a.createdAt < b.createdAt ? 1 : -1) : a.date < b.date ? 1 : -1));
-  const since = shift(today, -14);
+  const since = shift(today, -13);
+  const sales = kgSales(d, since, today);
   return PRODUCTS.map((p) => {
     let stockKg: number | null = null;
     let stockDate: string | null = null;
@@ -173,12 +174,11 @@ export function runOut(d: BizData, today: string, lowDays = 7): RunOut[] {
         if (sale > 0 && !(c.date in perDayMap)) perDayMap[c.date] = sale;
       }
     }
-    // when no counts: register sales in kg / litres of this oil
+    // A litre or pack cannot be treated as a kilogram.
     let used = Object.values(perDayMap).reduce((a, v) => a + v, 0);
     let days = Object.keys(perDayMap).length;
     if (!days) {
-      for (const e of d.register) {
-        if ((e.kind !== "SALE" && e.kind !== "FRESH_CRUSH") || e.date < since || !e.qty) continue;
+      for (const e of sales) {
         if (productOf(textOf(e))?.key !== p.key) continue;
         used += e.qty;
       }
@@ -241,12 +241,25 @@ export interface ProfitRow {
   note: string;
 }
 
-/** Average price per kg / litre of a product sold in the last 30 days (counter entries with a rate). */
+function isKg(unit: string | null) {
+  return unit?.trim().toLowerCase() === "kg";
+}
+
+function kgSales(d: BizData, from: string, to: string) {
+  return postedEntries(d.register).filter((e): e is RegisterRow & { qty: number } =>
+    (e.kind === "SALE" || e.kind === "FRESH_CRUSH") && e.date >= from && e.date <= to &&
+    isKg(e.unit) && e.qty !== null && e.qty > 0
+  );
+}
+
+/** Average ₹/kg over the last 30 business dates, including today. */
 export function avgSellRate(d: BizData, p: ProductDef, today: string): { rate: number | null; qty: number } {
-  const since = shift(today, -30);
+  return averageFor(kgSales(d, shift(today, -29), today), p);
+}
+
+function averageFor(rows: ReturnType<typeof kgSales>, p: ProductDef) {
   let amt = 0, qty = 0;
-  for (const e of d.register) {
-    if ((e.kind !== "SALE" && e.kind !== "FRESH_CRUSH") || e.date < since || !e.qty || e.qty <= 0) continue;
+  for (const e of rows) {
     if (productOf(textOf(e))?.key !== p.key) continue;
     const a = e.rateInr ? e.rateInr * e.qty : e.amountInr;
     amt += a;
@@ -257,12 +270,13 @@ export function avgSellRate(d: BizData, p: ProductDef, today: string): { rate: n
 
 export function profitRows(d: BizData, today: string, set: Record<string, Partial<CostInputs>>, oilRates: Record<string, number | null> = {}): ProfitRow[] {
   const lots = yieldLots(d, shift(today, -120));
+  const recentSales = kgSales(d, shift(today, -29), today);
   return PRODUCTS.map((p) => {
     const c: CostInputs = { ...DEFAULT_COSTS[p.key], ...(set[p.key] || {}) } as CostInputs;
     const lb = lastPurchase(d, p);
     let rate = c.rate;
     let rateFrom: ProfitRow["rateFrom"] = rate ? "set" : "none";
-    if (!rate && lb?.rate && (p.make === "crush" ? lb.seed : !lb.seed)) {
+    if (!rate && lb?.rate && isKg(lb.unit) && (p.make === "crush" ? lb.seed : !lb.seed)) {
       rate = lb.rate;
       rateFrom = "last buy";
     }
@@ -293,7 +307,7 @@ export function profitRows(d: BizData, today: string, set: Record<string, Partia
       } else note = "set the blend oil rates";
       if (!note) note = `${b.aPct}:${100 - b.aPct} ${b.a} + ${b.b}`;
     }
-    const sales = avgSellRate(d, p, today);
+    const sales = averageFor(recentSales, p);
     const sell = c.sell ?? sales.rate;
     const sellFrom: ProfitRow["sellFrom"] = c.sell ? "set" : sales.rate ? "sales" : "none";
     const marginPerKg = cost !== null && sell ? r2(sell - cost) : null;
