@@ -3,17 +3,17 @@
 // and the figure USED for the tally. A typed figure REPLACES the app's figure for that line
 // (never added on top), so nothing is counted twice.
 //
-// Sales on the memo sheet are the whole day's sales (cash + GPay + PhonePe). The UPI part
-// never reached the drawer, so it is taken off: typed UPI totals if given, else the app's UPI sales.
+// Memo Sales is the gross billed total. Subtract its UPI and unpaid credit portions
+// to reconcile drawer cash. App cash sales already exclude both.
 import { entryCashEffect, entryChannel, postedEntries, type CashEvent, type RegisterEntryLike } from "./register";
 
-export const SHEET_LINES = ["OPENING", "SALE", "UDHAAR", "OTHER_IN", "PURCHASE", "EXPENSE", "JOBWORK", "SALARY", "OWNER_DRAW"] as const;
+export const SHEET_LINES = ["OPENING", "SALE", "UDHAAR", "OTHER_IN", "PURCHASE", "EXPENSE", "JOBWORK", "SALARY", "OWNER_DRAW", "CREDIT_SALE"] as const;
 export type SheetLine = (typeof SHEET_LINES)[number];
 export const isSheetLine = (v: unknown): v is SheetLine => typeof v === "string" && (SHEET_LINES as readonly string[]).includes(v);
 
 export const SHEET_META: Record<SheetLine, { icon: string; en: string; dir: "in" | "out"; hint: string }> = {
   OPENING: { icon: "🌅", en: "Opening cash", dir: "in", hint: "cash in the drawer at the start" },
-  SALE: { icon: "💰", en: "Sales", dir: "in", hint: "whole day's sales from the memo sheet" },
+  SALE: { icon: "💰", en: "Sales", dir: "in", hint: "whole day's billed sales, including unpaid bills" },
   UDHAAR: { icon: "🙌", en: "Udhaar received", dir: "in", hint: "old dues paid in cash" },
   OTHER_IN: { icon: "➕", en: "Other cash in", dir: "in", hint: "job-work cash, anything else" },
   PURCHASE: { icon: "🛒", en: "Purchase", dir: "out", hint: "paid in cash" },
@@ -21,6 +21,7 @@ export const SHEET_META: Record<SheetLine, { icon: string; en: string; dir: "in"
   JOBWORK: { icon: "🌾", en: "Job-work paid", dir: "out", hint: "paid to customers" },
   SALARY: { icon: "🤝", en: "Salary / payment", dir: "out", hint: "paid in cash" },
   OWNER_DRAW: { icon: "🧔", en: "Owner withdraw / pigmee", dir: "out", hint: "cash taken out" },
+  CREDIT_SALE: { icon: "📒", en: "Credit sales (unpaid)", dir: "out", hint: "unpaid amount included in gross Sales" },
 };
 
 export interface AppLineCash {
@@ -54,6 +55,7 @@ export function appSheet(opening: number, entries: RegisterEntryLike[], jwEvents
     o[line].amount += amt;
     const ch = entryChannel(e as { paymentMode: string; details?: unknown });
     if (ch === "UPI" || ch === "OWNER_PHONEPE") o[line].upi += amt;
+    if (line === "SALE" && ch === "CREDIT") o.CREDIT_SALE.amount += amt;
   }
   for (const ev of jwEvents) {
     if (uptoMs !== undefined && ev.at > uptoMs) continue;
@@ -101,6 +103,8 @@ export interface Sheet {
   anyTyped: boolean;
   /** UPI received, counted on the cash-out side when Sales is typed from the memo sheet */
   upiOut: number;
+  /** Credit sales from the memo or app, including when app cash sales are used. */
+  creditSales: number;
   upi: { gpay: number; phonepe: number; gpayTyped: boolean; phonepeTyped: boolean; total: number };
 }
 
@@ -114,15 +118,14 @@ export function buildSheet(
   const phonepeTyped = upiTyped.phonepe != null;
   const gpay = gpayTyped ? (upiTyped.gpay as number) : appUpi.gpay;
   const phonepe = phonepeTyped ? (upiTyped.phonepe as number) : appUpi.phonepe;
+  const saleTyped = typed.SALE != null;
+  const creditSales = r2(typed.CREDIT_SALE?.amountInr ?? app.CREDIT_SALE.amount);
   const rows: SheetRow[] = SHEET_LINES.map((line) => {
     const a = app[line];
     const t = typed[line];
     const memo = t ? r2(t.amountInr) : null;
     const upiOff = 0;
-    let used = a.cash;
-    if (memo !== null) {
-      used = memo;
-    }
+    const used = line === "CREDIT_SALE" ? (saleTyped ? creditSales : 0) : memo ?? a.cash;
     const missing = memo === null || line === "OPENING" ? null : r2(Math.max(0, memo - a.amount));
     return { line, dir: SHEET_META[line].dir, app: a.cash, memo, upiOff, used: r2(used), missing, by: t?.enteredByName ?? null, at: t?.updatedAt };
   });
@@ -130,7 +133,6 @@ export function buildSheet(
   const totalIn = sum("in", "used");
   // Paper method: Sales is the whole day's sales (cash in); UPI received goes on the cash-out side.
   // When Sales comes from the app instead, the app's cash sales already leave UPI out.
-  const saleTyped = rows.some((x) => x.line === "SALE" && x.memo !== null);
   const upiOut = saleTyped ? r2(gpay + phonepe) : 0;
   const totalOut = r2(sum("out", "used") + upiOut);
   return {
@@ -141,6 +143,7 @@ export function buildSheet(
     appExpected: r2(sum("in", "app") - sum("out", "app")),
     anyTyped: rows.some((x) => x.memo !== null),
     upiOut,
+    creditSales,
     upi: { gpay: r2(gpay), phonepe: r2(phonepe), gpayTyped, phonepeTyped, total: r2(gpay + phonepe) },
   };
 }

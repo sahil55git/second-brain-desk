@@ -68,6 +68,33 @@ describe("buildSheet with the memo sheet (the 13 Oct numbers)", () => {
   });
 });
 
+describe("credit sales in Cash Tally", () => {
+  const app = appSheet(1000, [
+    e("SALE", 7000), e("SALE", 1000, "UPI"), e("SALE", 2000, "CREDIT"),
+    e("UDHAAR_IN", 500), e("PURCHASE", 200, "CREDIT"),
+  ], []);
+  const upi = { gpay: 1000, phonepe: 0 };
+
+  it("deducts unpaid credit and UPI from gross memo sales and includes cash collected on old dues", () => {
+    const sheet = buildSheet(app, { SALE: { amountInr: 10000 } }, {}, upi);
+    expect(sheet.creditSales).toBe(2000);
+    expect(sheet.expected).toBe(8500);
+    expect(sheet.expected).toBe(sheet.appExpected);
+  });
+
+  it("uses a typed credit total in place of the app total, including an explicit zero", () => {
+    const sale = { SALE: { amountInr: 10000 } };
+    expect(buildSheet(app, { ...sale, CREDIT_SALE: { amountInr: 2500 } }, {}, upi).expected).toBe(8000);
+    expect(buildSheet(app, { ...sale, CREDIT_SALE: { amountInr: 0 } }, {}, upi).expected).toBe(10500);
+  });
+
+  it("does not deduct credit again when using the app's cash sales", () => {
+    const sheet = buildSheet(app, { CREDIT_SALE: { amountInr: 2500 } }, {}, upi);
+    expect(sheet.creditSales).toBe(2500);
+    expect(sheet.expected).toBe(8500);
+  });
+});
+
 describe("normalizeSheetLine", () => {
   it("accepts sheet lines only", () => {
     expect(normalizeSheetLine({ line: "OWNER_DRAW", amountInr: "500" })).toEqual({ line: "OWNER_DRAW", amountInr: 500 });

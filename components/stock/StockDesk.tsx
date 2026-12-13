@@ -38,7 +38,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const fmt = (v: number | null | undefined) => (v === null || v === undefined ? "—" : String(Math.round(v * 1000) / 1000));
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
-export default function StockDesk({ initialDate, initialSession }: { initialDate?: string; initialSession?: Session }) {
+export default function StockDesk({ initialDate, initialSession, entryOnly = false, onSaved }: { initialDate?: string; initialSession?: Session; entryOnly?: boolean; onSaved?: () => void }) {
   const [date, setDate] = useState(() => (initialDate && initialDate <= businessDate(Date.now()) ? initialDate : businessDate(Date.now())));
   const hour = Number(new Date().toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: "Asia/Kolkata" }));
   const [session, setSession] = useState<Session>(initialSession || (hour >= 16 ? "NIGHT" : "AFTERNOON"));
@@ -127,6 +127,7 @@ export default function StockDesk({ initialDate, initialSession }: { initialDate
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
       setMsg(`Saved ✓ ${SESSION_LABEL[session]}${j.data.flagged ? ` — ⚠️ ${j.data.flagged} gap${j.data.flagged === 1 ? "" : "s"} to check` : " — no gaps"}`);
+      onSaved?.();
       await load();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Save failed");
@@ -282,6 +283,110 @@ export default function StockDesk({ initialDate, initialSession }: { initialDate
   };
 
   const cur = rows[step];
+  const entryPanel = (
+      <section className="hub-card" style={{ marginTop: 12 }}>
+        <div className="hub-card-head">
+          <h3>✍️ {entryOnly ? `Manual stock entry · ${date}` : backDated ? `Manual entry for ${date}` : "Manual entry"} · {session === "NIGHT" ? "full closing stock" : "midday check"}</h3>
+          <div className="hr stk-row">
+            {!entryOnly && <div className="stk-seg">
+              <button className={view === "sheet" ? "on" : ""} onClick={() => setView("sheet")}>☷ Sheet</button>
+              <button className={view === "cards" ? "on" : ""} onClick={() => setView("cards")}>▦ Cards</button>
+              <button className={view === "guided" ? "on" : ""} onClick={() => setView("guided")}>➡ Guided</button>
+            </div>}
+            {view === "sheet" && <button type="button" className="hub-btn sm" aria-pressed={movements} onClick={() => setMovements((open) => !open)}>{movements ? "− Hide stock movements" : "＋ Stock movements"}</button>}
+            <label className="hub-btn sm" style={{ cursor: "pointer" }}>
+              📤 Import Excel/CSV
+              <input ref={fileRef} type="file" accept=".csv,.txt,.xlsx" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+            </label>
+            <button className="hub-btn sm" onClick={template}>
+              📄 Template
+            </button>
+          </div>
+        </div>
+
+        {entryOnly && err && <div className="hub-banner" role="alert">{err}</div>}
+        {entryOnly && msg && <div className="hub-banner" role="status">{msg}</div>}
+        {entryOnly && !api && !err && <p className="hub-m" role="status">Loading saved stock…</p>}
+
+        {view === "sheet" ? (
+          <>
+            <p className="hub-m stk-sheet-help">Enter kg for the same period. Opening uses yesterday’s saved closing count when available. Type an opening weight to override it.</p>
+            <table className="stk-sheet" aria-label="Manual stock tally">
+              <thead><tr>
+                <th scope="col">Product</th>
+                <th scope="col">Yesterday closing</th>
+                <th scope="col">Today’s stock</th>
+                {movements && <><th scope="col">Stock added</th><th scope="col">Other stock out</th></>}
+                <th scope="col">Sales report</th>
+                <th scope="col">Sales from stock</th>
+                <th scope="col">Difference</th>
+              </tr></thead>
+              <tbody>{rows.map(({ p, v, c, flagged: flag, kn }) => {
+                const inputs: { key: string; label: string; value?: string; placeholder?: string; change?: (value: string) => void }[] = [
+                  { key: "opening", label: "Yesterday closing", value: yOver[p.key] ?? "", placeholder: api?.opening[p.key] == null ? "Enter stock" : "Override if needed", change: (value: string) => setOpening(p.key, value) },
+                  { key: "today", label: "Today’s stock", value: v.today, change: (value: string) => setVal(p.key, "today", value) },
+                  ...(movements && p.hasReportSale ? [
+                    { key: "added", label: "Stock added", value: v.stockAdded, change: (value: string) => setVal(p.key, "stockAdded", value) },
+                    { key: "other-out", label: "Other stock out", value: v.stockOtherOut, change: (value: string) => setVal(p.key, "stockOtherOut", value) },
+                  ] : movements ? [{ key: "added", label: "Stock added" }, { key: "other-out", label: "Other stock out" }] : []),
+                  { key: "report", label: "Sales report", value: p.hasReportSale ? v.reportSale : undefined, change: (value: string) => setVal(p.key, "reportSale", value) },
+                ];
+                const gap = tallyGap(c);
+                const comparison = c.sale != null && c.sale < 0 ? "⚠ Check stock movements"
+                  : gap === null ? "—"
+                  : !p.hasReportSale ? `${fmt(gap)} kg change`
+                  : gap === 0 ? "✓ Matched"
+                  : `${gap > 0 ? "+" : ""}${fmt(gap)} kg`;
+                return <tr key={p.key}>
+                  <th scope="row" className="stk-name">{p.label}{kn && <small>{kn}</small>}</th>
+                  {inputs.map(({ key, label, value, placeholder, change }) => <td key={key} className={key === "added" || key === "other-out" ? "stk-sheet-move" : ""}>
+                    <span className="stk-sheet-label" aria-hidden="true">{label}</span>
+                    {key === "opening" && <small id={`stock-saved-opening-${p.key}`} className="stk-saved-opening">{!api ? "—" : api.opening[p.key] == null ? "No saved closing" : `Saved closing ${fmt(api.opening[p.key])} kg`}</small>}
+                    {value === undefined ? "—" : <input aria-describedby={key === "opening" ? `stock-saved-opening-${p.key}` : undefined} id={key === "today" ? `c-${p.key}` : undefined} aria-label={`${p.label} · ${label} (kg)`} type="number" inputMode="decimal" min={0} step="0.001" value={value} placeholder={placeholder || "—"} disabled={busy || !api} onChange={(e) => change?.(e.target.value)} />}
+                  </td>)}
+                  <td className="stk-sheet-result"><span className="stk-sheet-label" aria-hidden="true">Sales from stock</span>{c.sale == null ? "—" : `${fmt(c.sale)} kg`}</td>
+                  <td className="stk-sheet-result"><span className="stk-sheet-label" aria-hidden="true">Difference</span><span className={`stk-chip${flag ? " bad" : gap === 0 && p.hasReportSale ? " ok" : ""}`}>{comparison}</span></td>
+                </tr>;
+              })}</tbody>
+            </table>
+            <p className="hub-m stk-sheet-help">Sales from stock = opening + stock added − other stock out − today’s stock. Difference = sales from stock − sales report.</p>
+          </>
+        ) : view === "cards" ? (
+          <div className="stk-grid">{rows.map((r) => card(r))}</div>
+        ) : (
+          <div className="stk-guided">
+            <div className="hub-m" style={{ textAlign: "center" }}>
+              Product {step + 1} of {rows.length} — press Enter for the next one
+            </div>
+            <div className="stk-dots">
+              {rows.map((r, i) => (
+                <button key={r.p.key} aria-label={r.p.label} className={`${i === step ? "cur" : ""} ${r.flagged ? "gap" : r.c.today !== null ? "done" : ""}`} onClick={() => setStep(i)} />
+              ))}
+            </div>
+            {cur && card(cur, true)}
+            <div className="stk-row" style={{ justifyContent: "space-between", marginTop: 8 }}>
+              <button className="hub-btn" disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))}>
+                ← Back
+              </button>
+              <button className="hub-btn primary" disabled={step >= rows.length - 1} onClick={() => setStep((s) => Math.min(rows.length - 1, s + 1))}>
+                Next →
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="stk-sticky">
+          <button className="hub-btn primary" onClick={save} disabled={busy || !api}>
+            {busy ? "Saving…" : `✓ Save stock · ${SESSION_LABEL[session]}`}
+          </button>
+          <span className="hub-m">
+            {counted}/{STOCK_PRODUCTS.length} counted{flagged ? ` · ⚠️ ${flagged} gap${flagged === 1 ? "" : "s"}` : counted ? " · no flagged gaps" : ""} · saving again for the same session replaces it.
+          </span>
+        </div>
+      </section>
+  );
+
+  if (entryOnly) return entryPanel;
 
   return (
     <div className="hub">
@@ -378,101 +483,7 @@ export default function StockDesk({ initialDate, initialSession }: { initialDate
         }}
       />
 
-      <section className="hub-card" style={{ marginTop: 12 }}>
-        <div className="hub-card-head">
-          <h3>✍️ {backDated ? `Manual entry for ${date}` : "Manual entry"} · {session === "NIGHT" ? "full closing stock" : "midday check"}</h3>
-          <div className="hr stk-row">
-            <div className="stk-seg">
-              <button className={view === "sheet" ? "on" : ""} onClick={() => setView("sheet")}>☷ Sheet</button>
-              <button className={view === "cards" ? "on" : ""} onClick={() => setView("cards")}>▦ Cards</button>
-              <button className={view === "guided" ? "on" : ""} onClick={() => setView("guided")}>➡ Guided</button>
-            </div>
-            {view === "sheet" && <button type="button" className="hub-btn sm" aria-pressed={movements} onClick={() => setMovements((open) => !open)}>{movements ? "− Hide stock movements" : "＋ Stock movements"}</button>}
-            <label className="hub-btn sm" style={{ cursor: "pointer" }}>
-              📤 Import Excel/CSV
-              <input ref={fileRef} type="file" accept=".csv,.txt,.xlsx" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
-            </label>
-            <button className="hub-btn sm" onClick={template}>
-              📄 Template
-            </button>
-          </div>
-        </div>
-
-        {view === "sheet" ? (
-          <>
-            <p className="hub-m stk-sheet-help">Enter kg for the same period. Opening uses yesterday’s saved closing count when available. Type an opening weight to override it.</p>
-            <table className="stk-sheet" aria-label="Manual stock tally">
-              <thead><tr>
-                <th scope="col">Product</th>
-                <th scope="col">Yesterday closing</th>
-                <th scope="col">Today’s stock</th>
-                {movements && <><th scope="col">Stock added</th><th scope="col">Other stock out</th></>}
-                <th scope="col">Sales report</th>
-                <th scope="col">Sales from stock</th>
-                <th scope="col">Difference</th>
-              </tr></thead>
-              <tbody>{rows.map(({ p, v, c, flagged: flag, kn }) => {
-                const inputs: { key: string; label: string; value?: string; placeholder?: string; change?: (value: string) => void }[] = [
-                  { key: "opening", label: "Yesterday closing", value: yOver[p.key] ?? "", placeholder: entryText(api?.opening[p.key]), change: (value: string) => setOpening(p.key, value) },
-                  { key: "today", label: "Today’s stock", value: v.today, change: (value: string) => setVal(p.key, "today", value) },
-                  ...(movements && p.hasReportSale ? [
-                    { key: "added", label: "Stock added", value: v.stockAdded, change: (value: string) => setVal(p.key, "stockAdded", value) },
-                    { key: "other-out", label: "Other stock out", value: v.stockOtherOut, change: (value: string) => setVal(p.key, "stockOtherOut", value) },
-                  ] : movements ? [{ key: "added", label: "Stock added" }, { key: "other-out", label: "Other stock out" }] : []),
-                  { key: "report", label: "Sales report", value: p.hasReportSale ? v.reportSale : undefined, change: (value: string) => setVal(p.key, "reportSale", value) },
-                ];
-                const gap = tallyGap(c);
-                const comparison = c.sale != null && c.sale < 0 ? "⚠ Check stock movements"
-                  : gap === null ? "—"
-                  : !p.hasReportSale ? `${fmt(gap)} kg change`
-                  : gap === 0 ? "✓ Matched"
-                  : `${gap > 0 ? "+" : ""}${fmt(gap)} kg`;
-                return <tr key={p.key}>
-                  <th scope="row" className="stk-name">{p.label}{kn && <small>{kn}</small>}</th>
-                  {inputs.map(({ key, label, value, placeholder, change }) => <td key={key} className={key === "added" || key === "other-out" ? "stk-sheet-move" : ""}>
-                    <span className="stk-sheet-label" aria-hidden="true">{label}</span>
-                    {value === undefined ? "—" : <input id={key === "today" ? `c-${p.key}` : undefined} aria-label={`${p.label} · ${label} (kg)`} type="number" inputMode="decimal" min={0} step="0.001" value={value} placeholder={placeholder || "—"} disabled={busy || !api} onChange={(e) => change?.(e.target.value)} />}
-                  </td>)}
-                  <td className="stk-sheet-result"><span className="stk-sheet-label" aria-hidden="true">Sales from stock</span>{c.sale == null ? "—" : `${fmt(c.sale)} kg`}</td>
-                  <td className="stk-sheet-result"><span className="stk-sheet-label" aria-hidden="true">Difference</span><span className={`stk-chip${flag ? " bad" : gap === 0 && p.hasReportSale ? " ok" : ""}`}>{comparison}</span></td>
-                </tr>;
-              })}</tbody>
-            </table>
-            <p className="hub-m stk-sheet-help">Sales from stock = opening + stock added − other stock out − today’s stock. Difference = sales from stock − sales report.</p>
-          </>
-        ) : view === "cards" ? (
-          <div className="stk-grid">{rows.map((r) => card(r))}</div>
-        ) : (
-          <div className="stk-guided">
-            <div className="hub-m" style={{ textAlign: "center" }}>
-              Product {step + 1} of {rows.length} — press Enter for the next one
-            </div>
-            <div className="stk-dots">
-              {rows.map((r, i) => (
-                <button key={r.p.key} aria-label={r.p.label} className={`${i === step ? "cur" : ""} ${r.flagged ? "gap" : r.c.today !== null ? "done" : ""}`} onClick={() => setStep(i)} />
-              ))}
-            </div>
-            {cur && card(cur, true)}
-            <div className="stk-row" style={{ justifyContent: "space-between", marginTop: 8 }}>
-              <button className="hub-btn" disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))}>
-                ← Back
-              </button>
-              <button className="hub-btn primary" disabled={step >= rows.length - 1} onClick={() => setStep((s) => Math.min(rows.length - 1, s + 1))}>
-                Next →
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="stk-sticky">
-          <button className="hub-btn primary" onClick={save} disabled={busy || !api}>
-            {busy ? "Saving…" : `✓ Save ${SESSION_LABEL[session]}`}
-          </button>
-          <span className="hub-m">
-            {counted}/{STOCK_PRODUCTS.length} counted{flagged ? ` · ⚠️ ${flagged} gap${flagged === 1 ? "" : "s"}` : counted ? " · no flagged gaps" : ""} · saving again for the same session replaces it.
-          </span>
-        </div>
-      </section>
+      {entryPanel}
 
       <section className="hub-card" style={{ marginTop: 12 }}>
         <div className="hub-card-head">
@@ -490,7 +501,7 @@ export default function StockDesk({ initialDate, initialSession }: { initialDate
         </div>
       </section>
 
-      <section className="hub-card" style={{ marginTop: 12 }}>
+      <section id="stock-report" className="hub-card" style={{ marginTop: 12 }}>
         <div className="hub-card-head">
           <h3>🧾 Present stock — {date}</h3>
           <div className="hr stk-row">
