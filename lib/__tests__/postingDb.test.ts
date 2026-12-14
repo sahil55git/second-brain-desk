@@ -9,7 +9,7 @@ import { POST as purchase } from "@/app/api/purchases/route";
 import { POST as invoice } from "@/app/api/sales/route";
 import { backupZip } from "@/lib/backupServer";
 
-vi.mock("next-auth/jwt", () => ({ getToken: async () => ({ role: "OWNER", name: "Test" }) }));
+vi.mock("next-auth/jwt", () => ({ getToken: async () => ({ role: "OWNER", name: "Test", username: "operator" }) }));
 const db = process.env.DESK_TEST_DB === "local_ci" && process.env.DATABASE_URL?.endsWith("@localhost:5432/desk_checks");
 const req = (body: object) => new NextRequest("http://localhost/api/register", { method: "POST", body: JSON.stringify(body) });
 const date = "2026-11-10";
@@ -56,4 +56,16 @@ it.runIf(db)("serializes concurrent retries, refunds, replacements and monthly p
   const zip = await backupZip();
   expect(zip.counts.registerEntry).toBe(3);
   expect(zip.counts.auditLog).toBeGreaterThan(0);
+  const hold = await prisma.counterHold.create({ data: { label: "A", openedBy: "tablet", data: {} } });
+  const ticket = { ...sale, clientId: "cdevice0007", counterUser: "operator", counterDevice: "tablet", counterHoldId: hold.id };
+  expect((await save(req({ ...ticket, counterUser: "other" }))).status).toBe(401);
+  expect((await save(req({ ...ticket, counterDevice: "wrong" }))).status).toBe(409);
+  expect(await prisma.counterHold.findUnique({ where: { id: hold.id } })).toBeTruthy();
+  const posted = await save(req(ticket));
+  expect(posted.status).toBe(201);
+  const replay = await save(req(ticket));
+  expect(replay.status).toBe(200);
+  expect((await replay.json()).data.id).toBe((await posted.json()).data.id);
+  expect(await prisma.counterHold.findUnique({ where: { id: hold.id } })).toBeNull();
+  expect(await prisma.registerEntry.count()).toBe(4);
 },30000);

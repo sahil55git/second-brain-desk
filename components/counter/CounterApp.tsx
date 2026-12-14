@@ -5,6 +5,9 @@
 // Each bill is ONE register SALE with its lines (lib/counterBill.ts) through /api/register, so cash,
 // udhaar, stock and Daily Closing need nothing new. Bills get plain numbers 1, 2, 3 … from the server.
 // Item keys, PLU numbers, Kannada names and staff locks are shared by every device (setting "counter").
+import { useSession } from "next-auth/react";
+import CounterSync from "./CounterSync";
+import { submitBill } from "@/lib/counterOutbox";
 import DeskVoice from "./DeskVoice";
 import { voiceCashDue, type DeskCommand } from "@/lib/deskVoice";
 import { scaleSetupHref } from "@/lib/scaleSetup";
@@ -162,6 +165,9 @@ const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { time
 export default function CounterApp() {
   useKeepAwake();
   const { connected, selectedReading: reading, bt } = useScale();
+  const { data: counterSession } = useSession();
+  const counterUser = (counterSession?.user as { username?: string } | undefined)?.username || "";
+  const postingSale = useRef(false);
   const { isOwner, fn: hasPermission } = useAccess();
   const shop = useShop();
   const [lang, setLang] = useState<Lang>("en");
@@ -697,6 +703,7 @@ export default function CounterApp() {
   };
 
   const save = async (print: boolean) => {
+    if (postingSale.current) return;
     setMsg(null);
     const bad = lines.findIndex((l) => !(l.qty > 0) || !(l.rate > 0));
     if (bad >= 0) {
@@ -715,11 +722,14 @@ export default function CounterApp() {
     if (editing) Object.assign(r.body, { replaces: editing.firstId });
     if (payQ) Object.assign(r.body as unknown as Record<string, unknown>, { cashWait: true, payPending: true });
     else if (hand === "HELD" && holdCash && cashDue > 0) (r.body as unknown as Record<string, unknown>).cashWait = true;
+    postingSale.current = true;
     setBusy(true);
     try {
-      const res = await api<{ data?: { id?: string; queued?: boolean; details?: { billNo?: number } } }>("/api/register", { method: "POST", body: JSON.stringify(r.body) });
+      const res = await submitBill(counterUser, {
+        ...r.body, ...(holdId ? { counterHoldId: holdId, counterDevice: device } : {}),
+      });
       const billNo = res?.data?.details?.billNo;
-      const no = billNo ? String(billNo) : k("(saved offline)", "(ಆಫ್‌ಲೈನ್)");
+      const no = billNo ? String(billNo) : k("Pending", "ಬಾಕಿ") + " " + res.data.reference;
       const modes: [string, number][] = payQ
         ? [[k("To pay", "ಪಾವತಿ ಬಾಕಿ"), total]]
         : pay === "SPLIT" ? (["CASH", "UPI", "CREDIT"] as Chan[]).filter((c) => (split[c] || 0) > 0).map((c) => [CHAN_TEXT[c][0], split[c] || 0]) : [[CHAN_TEXT[pay as Chan][0], total]];
@@ -764,18 +774,19 @@ export default function CounterApp() {
             qr: plainDoc.qr,
           })
         : plainDoc;
-      if (holdId) void fetch(`/api/register/counter-holds/${holdId}`, { method: "DELETE" }).finally(() => void loadHolds());
+      if (holdId && billNo) void loadHolds();
       setPrev({ doc, no, total, back });
       if (print) setRcpt({ doc, auto: true });
       setMsg({
-          ok: true,
-          text: `${k("Saved", "ಉಳಿಸಲಾಗಿದೆ")} #${no} · ${rupees(total)}${back > 0 ? ` · ${k("return", "ಹಿಂತಿರುಗಿಸಿ")} ${rupees(back)}` : ""}${payQ ? ` · ⏳ ${k("payment pending in the queue", "ಪಾವತಿ ಸಾಲಿನಲ್ಲಿ ಬಾಕಿ")}` : hand === "HELD" && (upiDue > 0 || creditDue > 0 || (holdCash && cashDue > 0)) ? ` · 🔒 ${k("oil held till payment", "ಹಣ ಬರುವವರೆಗೆ ಎಣ್ಣೆ ಹಿಡಿಯಿರಿ")}` : ""}${res?.data?.queued ? k(" · no internet: kept on this tablet", " · ಇಂಟರ್ನೆಟ್ ಇಲ್ಲ: ಈ ಟ್ಯಾಬ್ಲೆಟ್‌ನಲ್ಲಿ ಇಡಲಾಗಿದೆ") : ""}`,
+          ok: !!billNo,
+          text: `${billNo ? k("Saved", "ಉಳಿಸಲಾಗಿದೆ") : k("On device", "ಸಾಧನದಲ್ಲಿ")} #${no} · ${rupees(total)}${back > 0 ? ` · ${k("return", "ಹಿಂತಿರುಗಿಸಿ")} ${rupees(back)}` : ""}${payQ ? ` · ⏳ ${k("payment pending in the queue", "ಪಾವತಿ ಸಾಲಿನಲ್ಲಿ ಬಾಕಿ")}` : hand === "HELD" && (upiDue > 0 || creditDue > 0 || (holdCash && cashDue > 0)) ? ` · 🔒 ${k("oil held till payment", "ಹಣ ಬರುವವರೆಗೆ ಎಣ್ಣೆ ಹಿಡಿಯಿರಿ")}` : ""}${res?.data?.queued ? k(" · Check sync. Do not bill again.", " · ಸಿಂಕ್ ಪರಿಶೀಲಿಸಿ. ಮತ್ತೆ ಬಿಲ್ ಮಾಡಬೇಡಿ.") : ""}`,
         });
       reset();
       void load();
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : k("Could not save.", "ಉಳಿಸಲು ಆಗಲಿಲ್ಲ.") });
     } finally {
+      postingSale.current = false;
       setBusy(false);
     }
   };
@@ -1174,6 +1185,7 @@ export default function CounterApp() {
       {/* ---------- top bar ---------- */}
       <header className="ctr-top">
         {!kiosk?.on && show.deskLink && <Link href="/register/pos" className="ctr-back">← {k("Desk", "ಡೆಸ್ಕ್")}</Link>}
+        <CounterSync user={counterUser} k={k} refresh={load} holds={loadHolds} showAmount={!noTotal} />
         <b className="ctr-title">⚖️ {k("Weigh & Bill", "ತೂಕ & ಬಿಲ್")}</b>
         <span className="ctr-clock" aria-label={k("Date and time", "ದಿನಾಂಕ ಮತ್ತು ಸಮಯ")}><b>{clock.time}</b><small>{clock.date}</small></span>
         {show.scaleStatus && <span className={`ctr-chip ${connected ? (fresh ? "ok" : "mid") : "bad"}`}>{connected ? bt.config?.name || reading?.scale_source || k("Scale", "ತಕ್ಕಡಿ") : k("No scale", "ತಕ್ಕಡಿ ಇಲ್ಲ")}</span>}

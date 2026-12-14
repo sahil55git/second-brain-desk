@@ -52,6 +52,9 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
+  if (body.counterUser !== undefined && (!user.username || body.counterUser !== user.username)) {
+    return NextResponse.json({ error: "Sign in as the original counter operator." }, { status: 401 });
+  }
   const kind = body.kind as RegisterKind;
   const replaces = typeof body.replaces === "string" ? body.replaces : "";
   if (body.replaces !== undefined && (!replaces || kind !== "SALE" || body.counterBill !== true)) {
@@ -64,6 +67,13 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
   // an entry kept offline and sent again: already saved → answer with the saved one
   const clientId = typeof body.clientId === "string" && /^c[a-z0-9]{6,30}$/.test(body.clientId) ? body.clientId : null;
+  if (body.counterUser !== undefined && (!clientId || kind !== "SALE" || body.counterBill !== true)) {
+    return NextResponse.json({ error: "Invalid counter ticket." }, { status: 400 });
+  }
+  if (body.counterHoldId !== undefined && (!body.counterUser || typeof body.counterHoldId !== "string" ||
+      !body.counterHoldId || typeof body.counterDevice !== "string" || !body.counterDevice || replaces)) {
+    return NextResponse.json({ error: "Invalid held bill." }, { status: 400 });
+  }
   if (clientId) {
     const dup = await safeDbCall(() => prisma.registerEntry.findFirst({ where: { details: { path: ["clientId"], equals: clientId } } }));
     if (dup.ok && dup.data) return NextResponse.json({ data: dup.data, duplicate: true }, { status: 200 });
@@ -215,6 +225,16 @@ export async function POST(req: NextRequest) {
           [{ item, itemLabel, unit: qty > 0 ? unit || "kg" : null, qty: qty > 0 ? qty : null, amountInr: amount }];
         conflict = await checkRefund(tx, returnOf, requested, partyName) || "";
         if (conflict) throw new Error(conflict);
+      }
+      // Retire a claimed hold in the sale transaction. Retry checks must run first.
+      if (body.counterHoldId) {
+        const removed = await tx.counterHold.deleteMany({
+          where: { id: body.counterHoldId, openedBy: body.counterDevice },
+        });
+        if (removed.count !== 1) {
+          conflict = "Held bill changed or was claimed elsewhere. Review it before billing again.";
+          throw new Error(conflict);
+        }
       }
       // Allocate only once the retry check has passed. A rollback also releases the number.
       const billNo = body.counterBill === true && kind === "SALE" ? await nextBillNo(tx) : null;
