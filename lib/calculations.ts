@@ -1,3 +1,4 @@
+import { paise } from "./inr";
 // Pure calculation functions ported faithfully from the "Second Brain Desk"
 // Claude Artifact (see claude/dashboard-app-plan.md, Versions 11-14 for
 // Job-Work, Version 23 for the Daily Closing oil-stock tally).
@@ -174,15 +175,15 @@ export interface CashInputs {
 }
 
 export function computeSystemCash(inputs: CashInputs): number {
-  const totalIn = inputs.cashInOpening + inputs.cashInSales + inputs.cashInOther;
+  const totalIn = paise(inputs.cashInOpening) + paise(inputs.cashInSales) + paise(inputs.cashInOther);
   const totalOut =
-    inputs.cashOutGrn +
-    inputs.cashOutExpenses +
-    inputs.cashOutSalary +
-    inputs.cashOutUpi +
-    inputs.cashOutDraw +
-    inputs.cashOutOther;
-  return totalIn - totalOut;
+    paise(inputs.cashOutGrn) +
+    paise(inputs.cashOutExpenses) +
+    paise(inputs.cashOutSalary) +
+    paise(inputs.cashOutUpi) +
+    paise(inputs.cashOutDraw) +
+    paise(inputs.cashOutOther);
+  return (totalIn - totalOut) / 100;
 }
 
 /**
@@ -198,7 +199,7 @@ export function cashGapFlag(
   counterCashInr: number
 ): CashGapResult {
   const systemCash = computeSystemCash(inputs);
-  const diff = systemCash - counterCashInr;
+  const diff = (paise(systemCash) - paise(counterCashInr)) / 100;
   return {
     systemCash,
     diff,

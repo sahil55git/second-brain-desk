@@ -1,3 +1,4 @@
+import { paise, priceInr, roundInr } from "@/lib/inr";
 import { gate, restricted, unavailable } from "@/lib/staffGate";
 import { parseCounterConfig } from "@/lib/counterConfig";
 import { billRows, checkRefund, postingLock } from "@/lib/posting";
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
   if (!isValidDate(body.date)) {
     return NextResponse.json({ error: "date=YYYY-MM-DD is required" }, { status: 400 });
   }
-  const amount = Number(body.amountInr);
+  const amount = roundInr(Number(body.amountInr));
   if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
     return NextResponse.json({ error: "Amount must be a positive number" }, { status: 400 });
   }
@@ -107,9 +108,9 @@ export async function POST(req: NextRequest) {
   if ((kind === "SALE" || kind === "SALE_RETURN" || kind === "PURCHASE") && body.totalSale !== true && Array.isArray(body.lines) && body.lines.length > 1) {
     const nb = normalizeBillLines(body.lines);
     if (!nb.ok) return NextResponse.json({ error: nb.error }, { status: 400 });
-    const sum = Math.round(nb.lines.reduce((a, l) => a + l.amount, 0) * 100) / 100;
-    if (Math.abs(sum - Math.round(amount * 100) / 100) > 0.01) {
-      return NextResponse.json({ error: `Items add up to ₹${sum} but the bill is ₹${amount}` }, { status: 400 });
+    const sum = nb.lines.reduce((a, l) => a + paise(l.amount), 0);
+    if (sum !== paise(amount)) {
+      return NextResponse.json({ error: `Items add up to ₹${sum / 100} but the bill is ₹${amount}` }, { status: 400 });
     }
     billLines = nb.lines;
   }
@@ -150,11 +151,11 @@ export async function POST(req: NextRequest) {
     const cfg = parseCounterConfig(setting.data?.data, []);
     const credit = mode === "CREDIT" || (splitParts?.ok && splitParts.parts.some(p => p.channel === "CREDIT"));
     if (credit && cfg.staffLocks.includes("udhaar")) return restricted(user, "Counter credit locked");
-    const gross = (billLines ?? [{ qty, rate }]).reduce((sum,l) => sum + Math.round(Number(l.qty) * Number(l.rate) * 100), 0);
+    const gross = (billLines ?? [{ qty, rate }]).reduce((sum,l) => sum + paise(priceInr(Number(l.qty), Number(l.rate))), 0);
     const limit = cfg.staffLocks.includes("discount") ? 0 : cfg.staffDiscMaxPct;
     // A permitted final round-off uses the same nearest-rupee rule as billSum.
     const minimum = Math.round(gross * (1 - limit/100));
-    const charged = Math.round(amount * 100);
+    const charged = paise(amount);
     if (!Number.isFinite(gross) || gross <= 0 || (charged < minimum && charged !== Math.round(minimum / 100) * 100))
       return restricted(user, "Counter rate or discount outside permitted range");
   }
