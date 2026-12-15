@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { acknowledge, attempts, checkPayment, inProgress, recoveryEvent, type Attempt } from "@/lib/paymentRecovery";
 
 export default function PaymentRecovery({ operator, k, refresh }: {
-  operator: string; k: (en: string, kn: string) => string; refresh: () => Promise<void>;
+  operator: string; k: (en: string, kn: string) => string; refresh: () => Promise<unknown>;
 }) {
   const [rows, setRows] = useState<Attempt[]>([]);
   const [busy, setBusy] = useState(false);
