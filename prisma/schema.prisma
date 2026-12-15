@@ -1359,3 +1359,15 @@ model CounterSeq {
   id String @id
   n  Int    @default(0)
 }
+
+// Operation outcome, not a record of money movement. No payment credentials or customer data.
+model PaymentAttempt {
+  id       String   @id
+  operator String
+  billId   String
+  action   String
+  posted   Boolean
+  at       DateTime @default(now())
+
+  @@index([operator, at])
+}

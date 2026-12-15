@@ -8,6 +8,8 @@
 import { useSession } from "next-auth/react";
 import CounterSync from "./CounterSync";
 import { submitBill } from "@/lib/counterOutbox";
+import PaymentRecovery from "./PaymentRecovery";
+import { trackRequest } from "@/lib/paymentRecovery";
 import DeskVoice from "./DeskVoice";
 import { voiceCashDue, type DeskCommand } from "@/lib/deskVoice";
 import { scaleSetupHref } from "@/lib/scaleSetup";
@@ -840,7 +842,7 @@ export default function CounterApp() {
     for (const b of picked) {
       try {
         const post = async (action: string, extra: Record<string, unknown> = {}) => {
-          const res = await fetch("/api/register/bill-track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: b.ids, action, ...extra }) });
+          const res = await trackRequest(counterUser, b.no, { ids: b.ids, action, ...extra });
           const j = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(j.error || "failed");
         };
@@ -877,7 +879,7 @@ export default function CounterApp() {
     setBErr("");
     setArmed(null);
     try {
-      const res = await fetch("/api/register/bill-track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: b.ids, action, ...extra }) });
+      const res = await trackRequest(counterUser, b.no, { ids: b.ids, action, ...extra });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Could not update the bill.");
       await loadBills();
@@ -1185,6 +1187,7 @@ export default function CounterApp() {
       {/* ---------- top bar ---------- */}
       <header className="ctr-top">
         {!kiosk?.on && show.deskLink && <Link href="/register/pos" className="ctr-back">← {k("Desk", "ಡೆಸ್ಕ್")}</Link>}
+        <PaymentRecovery operator={counterUser} k={k} refresh={loadBills} />
         <CounterSync user={counterUser} k={k} refresh={load} holds={loadHolds} showAmount={!noTotal} />
         <b className="ctr-title">⚖️ {k("Weigh & Bill", "ತೂಕ & ಬಿಲ್")}</b>
         <span className="ctr-clock" aria-label={k("Date and time", "ದಿನಾಂಕ ಮತ್ತು ಸಮಯ")}><b>{clock.time}</b><small>{clock.date}</small></span>

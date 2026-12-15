@@ -1,3 +1,5 @@
+import { POST as track } from "@/app/api/register/bill-track/route";
+import { POST as recover } from "@/app/api/register/bill-track/recovery/route";
 import * as audit from "@/lib/auditServer";
 import { expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -68,4 +70,22 @@ it.runIf(db)("serializes concurrent retries, refunds, replacements and monthly p
   expect((await replay.json()).data.id).toBe((await posted.json()).data.id);
   expect(await prisma.counterHold.findUnique({ where: { id: hold.id } })).toBeNull();
   expect(await prisma.registerEntry.count()).toBe(4);
+  const account = await save(req({ ...sale, paymentMode: "CREDIT", partyName: "Recovery sample", clientId: "ccredit007" }));
+  const saved = (await account.json()).data;
+  const attempt = "p" + "a".repeat(32);
+  const collection = { operator: "operator", ids: [saved.id], action: "paidLater", mode: "CASH", attempt };
+  const second = { ...collection, attempt: "p" + "b".repeat(32) };
+  const receipts = await Promise.all([track(req(collection)), track(req(second))]);
+  expect(receipts.filter(r => r.ok)).toHaveLength(1);
+  expect(await prisma.registerEntry.count({ where: { kind: "UDHAAR_IN", partyName: "Recovery sample" } })).toBe(1);
+  const won = receipts[0].ok ? collection : second;
+  const check = { ...won, billId: saved.id };
+  expect((await (await recover(req(check))).json()).posted).toBe(true);
+  expect((await recover(req({ ...check, billId: "other" }))).status).toBe(409);
+  const pending = (await (await save(req({ ...sale, cashWait: true, handover: "HELD", clientId: "ccash0008" }))).json()).data;
+  const delayed = { operator: "operator", attempt: "p" + "d".repeat(32), ids: [pending.id], action: "cashOk" };
+  expect((await (await recover(req({ ...delayed, billId: pending.id }))).json()).posted).toBe(false);
+  expect((await track(req(delayed))).status).toBe(409);
+  expect((await prisma.registerEntry.findUnique({ where: { id: pending.id } }))?.details).toEqual(pending.details);
+  expect(await prisma.auditLog.count({ where: { entityId: pending.id, summary: { startsWith: "Payment check" } } })).toBe(1);
 },30000);

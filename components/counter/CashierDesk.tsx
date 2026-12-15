@@ -3,6 +3,9 @@
 // Cashier desk: for the person who takes the money (manager) on a separate device. Held bills wait here;
 // type what the customer gave, see the change, one tap records the cash and releases the goods.
 // Same data and permissions as the counter; nothing is stored on this device except the language and print choice.
+import PaymentRecovery from "./PaymentRecovery";
+import { trackRequest } from "@/lib/paymentRecovery";
+import { useSession } from "next-auth/react";
 import DeskVoice from "./DeskVoice";
 import { voiceCashDue, type DeskCommand } from "@/lib/deskVoice";
 import { onAccent, parseTheme } from "@/lib/counterTheme";
@@ -30,6 +33,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
 
 export default function CashierDesk() {
+  const { data: counterSession } = useSession();
+  const counterUser = (counterSession?.user as { username?: string } | undefined)?.username || "";
   const [kn, setKn] = useState(false);
   const k = (en: string, ka: string) => (kn ? ka : en);
   const [tab, setTab] = useState<Tab>("queue");
@@ -160,7 +165,7 @@ export default function CashierDesk() {
     for (const b of picked) {
       try {
         const post = async (action: string, extra: Record<string, unknown> = {}) => {
-          const res = await fetch("/api/register/bill-track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: b.ids, action, ...extra }) });
+          const res = await trackRequest(counterUser, b.no, { ids: b.ids, action, ...extra });
           const j = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(j.error || "failed");
         };
@@ -240,7 +245,7 @@ export default function CashierDesk() {
     setBusy(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/register/bill-track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: b.ids, action, ...extra }) });
+      const res = await trackRequest(counterUser, b.no, { ids: b.ids, action, ...extra });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Could not update the bill.");
       setMsg({ ok: true, text: done });
@@ -271,7 +276,7 @@ export default function CashierDesk() {
           onHold={(d) => { putHold(bill.key, d); close(); setMsg({ ok: true, text: `#${bill.no} · ⏸ ${k("money taken – on hold. Finish it from the Queue.", "ಹಣ ತೆಗೆದುಕೊಂಡಿದೆ – ಹಿಡಿದಿದೆ. ಸಾಲಿನಿಂದ ಮುಗಿಸಿ.")}` }); }}
           onSubmit={async (a) => {
             try {
-              const res = await fetch("/api/register/bill-track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: bill.ids, action: "settle", ...a }) });
+              const res = await trackRequest(counterUser, bill.no, { ids: bill.ids, action: "settle", ...a });
               const j = await res.json().catch(() => ({}));
               if (!res.ok) return (j.error as string) || "Could not record the payment.";
               const cashPart = a.parts.find((p) => p.mode === "CASH")?.amount || 0;
@@ -445,6 +450,7 @@ const txtStyle = useMemo(() => {
   return (
     <div className="cd" style={txtStyle}>
       <header className="cd-top">
+        <PaymentRecovery operator={counterUser} k={k} refresh={load} />
         <a href="/register/counter" className="cd-back" aria-label={k("Back to Weigh & Bill", "ತೂಕ & ಬಿಲ್‌ಗೆ ಹಿಂತಿರುಗಿ")}>← {k("Weigh & Bill", "ತೂಕ & ಬಿಲ್")}</a>
         <b><CoinIcon size={28} /> {k("Cashier desk", "ಕ್ಯಾಷಿಯರ್ ಡೆಸ್ಕ್")}</b>
         <DeskVoice k={k} onCommand={voiceCommand} />

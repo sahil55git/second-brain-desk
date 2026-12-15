@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { postingLock } from "@/lib/posting";
 import { gate } from "@/lib/staffGate";
 // Counter bills — mark a UPI payment as received, collect an udhaar bill's money, or change
 // whether the goods are given or held. Staff: today's bills only; the owner any day.
@@ -21,6 +23,11 @@ export async function POST(req: NextRequest) {
   const denied = await gate(user, ["sale", action === "details" ? "correct" : "cashier"], action === "details" ? "cancel" : settlingCredit ? "udhaar" : undefined);
   if (denied) return denied;
   if (!ids.length || !["handover", "upiOk", "cashOk", "paidLater", "settle", "details", "keep"].includes(action)) return NextResponse.json({ error: "Nothing to do." }, { status: 400 });
+  const attempt = body.attempt;
+  if (attempt !== undefined && (typeof attempt !== "string" || !/^p[a-f0-9]{32}$/.test(attempt) ||
+      !user.username || body.operator !== user.username)) {
+    return NextResponse.json({ error: "Check the operator and reopen the bill." }, { status: 400 });
+  }
   const mode: "CASH" | "UPI" = body.mode === "UPI" ? "UPI" : "CASH";
   const handover = body.value === "HELD" ? "HELD" : "GIVEN";
   // details of the UPI payment this confirms (from the UPI app's notification), kept on the bill
@@ -45,6 +52,37 @@ export async function POST(req: NextRequest) {
   const today = businessDate(Date.now());
   if (!user.isOwner && rows.some((r) => r.date !== today)) return NextResponse.json({ error: "Only the owner can change earlier days' bills." }, { status: 403 });
 
+  let conflict = "";
+  const reject = (reason: string): never => { conflict = reason; throw new Error(reason); };
+  // Serialize all writers, including older clients without a recovery token.
+  async function protect(tx: Prisma.TransactionClient) {
+    if (attempt) {
+      await postingLock(tx, "payment:" + attempt);
+      if (await tx.paymentAttempt.findUnique({ where: { id: attempt } })) {
+        reject("This request was closed. Check payment recovery before continuing.");
+      }
+    }
+    await tx.$queryRaw`SELECT id FROM "RegisterEntry" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+    const current = await tx.registerEntry.findMany({ where: { id: { in: ids } } });
+    const previous = new Map(rows.map(r => [r.id, r]));
+    if (current.length !== rows.length || current.some(row => JSON.stringify(row) !== JSON.stringify(previous.get(row.id)))) {
+      reject("Bill changed on another device. Refresh and verify payment before continuing.");
+    }
+    if (action === "upiOk" && proof.ref.length >= 8) {
+      await postingLock(tx, "upi:" + proof.ref);
+      const used = await tx.registerEntry.findFirst({
+        where: { id: { notIn: ids }, details: { path: ["track", "upiOk", "ref"], equals: proof.ref } },
+        select: { id: true },
+      });
+      if (used) reject("UPI reference already linked to another bill.");
+    }
+    if (attempt) {
+      await tx.paymentAttempt.create({ data: {
+        id: attempt, operator: body.operator, billId: ids[0], action, posted: true,
+      } });
+    }
+  }
+
   const by = user.name || user.username;
   const now = new Date().toISOString();
   const cur = trackOf(rows[0].details);
@@ -64,6 +102,7 @@ export async function POST(req: NextRequest) {
     if (hasCredit && nameChanged && cur.paidLater) return NextResponse.json({ error: "This udhaar is already collected under the old name; only the note can change." }, { status: 400 });
     const res = await safeDbCall(() =>
       prisma.$transaction(async (tx) => {
+        await protect(tx);
         // udhaar bill: the ledger follows the name, so link (or create) the customer for the new name
         let partyId = rows[0].partyId;
         if (hasCredit && nameChanged) {
@@ -84,7 +123,7 @@ export async function POST(req: NextRequest) {
         await writeAudit(tx, user, "EDIT", "RegisterEntry", rows[0].id, `Bill ${bn ? "#" + bn + " " : ""}details: ${nameChanged ? `customer "${newParty || "-"}"` : "customer same"}${newNote ? `, note "${newNote}"` : ""}`);
       })
     );
-    if (!res.ok) return NextResponse.json({ error: res.error }, { status: 503 });
+    if (!res.ok) return NextResponse.json({ error: conflict || res.error }, { status: conflict ? 409 : 503 });
     return NextResponse.json({ ok: true });
   }
   // the shop rule: oil goes out only after the money is in. Cash or UPI still to receive blocks the hand-over
@@ -126,6 +165,7 @@ export async function POST(req: NextRequest) {
     const billNoS = Number((rows[0].details as { billNo?: unknown } | null)?.billNo) || null;
     const res = await safeDbCall(() =>
       prisma.$transaction(async (tx) => {
+        await protect(tx);
         let partyId = rows[0].partyId;
         if (creditPart && pname) {
           const ex = await tx.party.findFirst({ where: { name: { equals: pname, mode: "insensitive" } }, select: { id: true } });
@@ -178,7 +218,7 @@ export async function POST(req: NextRequest) {
         return track;
       })
     );
-    if (!res.ok) return NextResponse.json({ error: res.error }, { status: 503 });
+    if (!res.ok) return NextResponse.json({ error: conflict || res.error }, { status: conflict ? 409 : 503 });
     return NextResponse.json({ data: { track: res.data } });
   }
 
@@ -216,6 +256,7 @@ export async function POST(req: NextRequest) {
 
   const result = await safeDbCall(() =>
     prisma.$transaction(async (tx) => {
+        await protect(tx);
       const patch: Record<string, unknown> = { ...cur };
       if (action === "handover") Object.assign(patch, { handover, handedAt: handover === "GIVEN" ? now : undefined });
       if (action === "handover" && handover === "GIVEN") delete patch.keep;
@@ -258,6 +299,6 @@ export async function POST(req: NextRequest) {
       return patch;
     })
   );
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
+  if (!result.ok) return NextResponse.json({ error: conflict || result.error }, { status: conflict ? 409 : 503 });
   return NextResponse.json({ data: { track: result.data } });
 }
