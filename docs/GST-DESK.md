@@ -30,6 +30,14 @@ read into the return as series **SD**.
 - A bill whose invoice sits in a **locked** month cannot be edited or cancelled at the counter (409).
 - If issuing fails, the bill is still saved; the GST Desk shows it under "counter bills marked GST but without a number".
 
+## Day summary and counter credit notes
+- GST Desk → **📅 Day summary**: one day's series ranges (from / to / issued / cancelled), tax by rate (B2B / B2C)
+  and by HSN, net of credit notes, plus any sales still without a GST document. Print or Excel. It is a report,
+  not an invoice, and takes no number (`daySummary` in `lib/gstDesk.ts`).
+- Weigh & Bill → ↩️ Return on a bill that has a tax invoice: the server issues the CN number and the counter opens
+  the **credit-note slip** (`creditNoteDoc` in `lib/counterGst.ts`) to print.
+- Month checks also warn about counter items with no HSN code.
+
 ## Month routine
 1. Checks on the Month tab must be clear: sales with no GST document, counter bills without a number, bills changed
    after their invoice, bad GSTIN / missing HSN, purchases without ITC decision or supplier GSTIN, 2B differences.
@@ -57,6 +65,6 @@ read into the return as series **SD**.
 
 ## Not built / not tested
 - No direct filing, e-invoice IRN or e-way bill. No automatic 2B download.
-- Not tried on the real tablet or with real data. JSON shape not yet checked in the GST offline tool.
+- Not tried on the real tablet or with real data (credit-note slip and day summary included). JSON shape not yet checked in the GST offline tool.
 - Counter re-print of an old GST bill uses today's item HSN/rate settings; the A4 print in the GST Desk uses the
   stored invoice figures.

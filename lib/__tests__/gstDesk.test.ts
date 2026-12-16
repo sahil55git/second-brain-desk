@@ -168,3 +168,22 @@ describe("amount in words", () => {
     expect(rupeesInWords(0)).toBe("Zero Rupees Only");
   });
 });
+
+import { daySummary } from "../gstDesk";
+describe("day summary", () => {
+  it("adds up one day, nets credit notes, keeps cancelled out of money", () => {
+    const docs: GDoc[] = [
+      doc({ seq: 1, docNo: "SC/26-27/0001" }),
+      doc({ seq: 2, docNo: "SC/26-27/0002", status: "CANCELLED" }),
+      doc({ seq: 3, docNo: "SC/26-27/0003", gstin: "29ASBPP5250G1ZO" }),
+      doc({ docType: "CN", series: "CN", seq: 1, docNo: "CN/26-27/0001", ...inclusiveDoc([{ desc: "Sunflower oil", hsn: "1512", unit: "kg", qty: 1, amount: 105, pct: 5 }], false) }),
+      doc({ date: "2026-12-06", seq: 4, docNo: "SC/26-27/0004" }),
+    ];
+    const s = daySummary(docs, "2026-12-05", 250);
+    expect(s.series.find((x) => x.series === "SC")).toMatchObject({ from: "SC/26-27/0001", to: "SC/26-27/0003", count: 3, cancelled: 1, net: 2, total: 2100 });
+    expect(s.totals).toMatchObject({ invoices: 2, notes: 1, cancelled: 1, taxable: 1900, total: 1995 });
+    expect(s.byRate.find((r) => r.kind === "B2C")?.taxable).toBe(900);
+    expect(s.byHsn[0]).toMatchObject({ hsn: "1512", qty: 19 });
+    expect(s.uninvoiced).toBe(250);
+  });
+});

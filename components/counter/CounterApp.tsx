@@ -28,7 +28,7 @@ import {
 } from "@/lib/counterBill";
 import type { HoldData } from "@/lib/counterHold";
 import { billText, daySummaryDoc, mobileOf, whatsappLink } from "@/lib/counterShare";
-import { DEFAULT_GST_PCT, DEFAULT_HSN, taxInvoiceDoc, validGstin } from "@/lib/counterGst";
+import { DEFAULT_GST_PCT, DEFAULT_HSN, creditNoteDoc, taxInvoiceDoc, validGstin } from "@/lib/counterGst";
 import { defaultRefundMode, refundFor, returnBody, returnables, returnedByBill, type RefundMode, type ReturnItem, type ReturnedSoFar } from "@/lib/counterReturn";
 import { billMatches, billsSummary, billToLines, groupBills, isBillPending, type SaleRow, type SavedBill } from "@/lib/counterRecords";
 import OilIcon, { CashIn, CashOut, CoinIcon, CrossIcon, OilIn, OilOut, OilOutWait, OilWait, PauseIcon, PayIcon, PhoneIcon, PrinterIcon, TickIcon, BookIcon } from "./OilIcon";
@@ -684,6 +684,25 @@ export default function CounterApp() {
       const res = await fetch("/api/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(retPlan.body) });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Could not save the return.");
+      // GST Desk: a return against a bill with a tax invoice gets a numbered credit note — open its slip to print
+      if (typeof j.gstDocNo === "string" && j.gstDocNo) {
+        const b = retPlan.body;
+        const rl = b.lines?.length ? b.lines : [{ item: b.item, itemLabel: b.itemLabel, qty: b.qty || 0, unit: b.unit, rate: b.rateInr || 0, amount: b.amountInr }];
+        setRcpt({
+          doc: creditNoteDoc({
+            no: j.gstDocNo,
+            against: ret.bill.gstNo || `bill #${ret.bill.no}`,
+            when: receiptTime(Date.now()),
+            party: ret.bill.party || undefined,
+            gstin: /GSTIN ([0-9A-Z]{15})/.exec(ret.bill.notes || "")?.[1],
+            igst: /\bIGST\b/.test(ret.bill.notes || ""),
+            lines: rl.map((l) => ({ name: l.itemLabel || ret.items.find((x) => x.item === l.item)?.label || l.item || "Item", hsn: gstOf(l.item).hsn, pct: gstOf(l.item).pct, amount: l.amount, detail: l.qty ? `${l.qty} ${l.unit || ""}` : undefined })),
+            reason: ret.reason.trim(),
+            refundMode: ret.mode === "CREDIT" ? "Off the udhaar" : ret.mode === "UPI" ? "UPI" : "Cash",
+          }),
+          auto: false,
+        });
+      }
       setRet(null);
       if (exchange) setPanel(null);
       setMsg({ ok: true, text: exchange

@@ -115,3 +115,24 @@ export function taxInvoiceDoc(a: {
     qr: a.qr,
   };
 }
+
+/** Printed GST credit note for goods returned at the counter (prices include GST, so tax is taken out of the refund). */
+export function creditNoteDoc(a: {
+  no: string;
+  against: string;
+  when: string;
+  party?: string;
+  gstin?: string;
+  igst: boolean;
+  lines: (GstLineIn & { detail?: string })[];
+  reason?: string;
+  refundMode?: string;
+}): ReceiptDoc {
+  const d = taxInvoiceDoc({ no: a.no, when: a.when, party: a.party, gstin: a.gstin, igst: a.igst, lines: a.lines });
+  return {
+    ...d,
+    title: "CREDIT NOTE",
+    totals: (d.totals || []).map((t) => (t.label === "TOTAL" ? { ...t, label: "CREDIT TOTAL" } : t)),
+    notes: [`Against tax invoice ${a.against}`, ...(a.reason ? [`Reason: ${a.reason}`] : []), ...(a.refundMode ? [`Refund: ${a.refundMode}`] : []), "Amounts include GST"],
+  };
+}

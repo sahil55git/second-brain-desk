@@ -662,3 +662,68 @@ export function dayEndItems(rows: SaleRow[], taxOf: (item: string | null) => Ite
 }
 
 export interface CheckItem { level: "error" | "warn" | "info"; text: string; count?: number; amount?: number }
+
+// ---------------------------------------------------------------------------- day summary (a report, not an invoice)
+
+export interface DaySummary {
+  date: string;
+  series: { series: string; docType: DocType; from: string; to: string; count: number; cancelled: number; net: number; total: number }[];
+  byRate: { kind: "B2B" | "B2C"; pct: number; taxable: number; igst: number; cgst: number; sgst: number; total: number }[];
+  byHsn: { hsn: string; desc: string; uqc: string; qty: number; pct: number; taxable: number; tax: number }[];
+  totals: { invoices: number; notes: number; cancelled: number; taxable: number; tax: number; total: number };
+  /** register sales of the day that still have no GST document (amount incl. GST) */
+  uninvoiced: number;
+}
+
+/** End-of-day GST summary for checking and the shop file: series ranges, tax by rate and HSN, net of notes. */
+export function daySummary(all: GDoc[], date: string, uninvoiced = 0): DaySummary {
+  const docs = all.filter((d) => d.date === date);
+  const groups = new Map<string, GDoc[]>();
+  for (const d of docs) groups.set(d.series, [...(groups.get(d.series) || []), d]);
+  const series = Array.from(groups.values()).map((g) => {
+    g.sort((a, b) => a.seq - b.seq);
+    const live = g.filter((d) => d.status === "ACTIVE");
+    const cancelled = g.length - live.length;
+    return { series: g[0].series, docType: g[0].docType, from: g[0].docNo, to: g[g.length - 1].docNo, count: g.length, cancelled, net: g.length - cancelled, total: r2(live.reduce((a, d) => a + d.total, 0)) };
+  }).sort((a, b) => a.series.localeCompare(b.series));
+  const rate = new Map<string, DaySummary["byRate"][number]>();
+  const hsn = new Map<string, DaySummary["byHsn"][number]>();
+  let taxable = 0, tax = 0, total = 0;
+  for (const d of docs) {
+    if (d.status !== "ACTIVE" || (d.supplyKind || "TAX") !== "TAX") continue;
+    const s = d.docType === "CN" ? -1 : 1;
+    const kind = d.gstin ? "B2B" : "B2C";
+    for (const l of d.lines) {
+      const k = `${kind}|${l.pct}`;
+      const c = rate.get(k) || { kind, pct: l.pct, taxable: 0, igst: 0, cgst: 0, sgst: 0, total: 0 };
+      c.taxable = r2(c.taxable + s * l.taxable);
+      c.igst = r2(c.igst + s * l.igst);
+      c.cgst = r2(c.cgst + s * l.cgst);
+      c.sgst = r2(c.sgst + s * l.sgst);
+      c.total = r2(c.taxable + c.igst + c.cgst + c.sgst);
+      rate.set(k, c);
+      const hk = `${l.hsn}|${l.pct}|${l.uqc}`;
+      const h = hsn.get(hk) || { hsn: l.hsn, desc: l.desc, uqc: l.uqc, qty: 0, pct: l.pct, taxable: 0, tax: 0 };
+      h.qty = r2(h.qty + s * l.qty);
+      h.taxable = r2(h.taxable + s * l.taxable);
+      h.tax = r2(h.tax + s * (l.igst + l.cgst + l.sgst + l.cess));
+      hsn.set(hk, h);
+    }
+    taxable = r2(taxable + s * d.taxable);
+    tax = r2(tax + s * (d.igst + d.cgst + d.sgst + d.cess));
+    total = r2(total + s * d.total);
+  }
+  return {
+    date,
+    series,
+    byRate: Array.from(rate.values()).sort((a, b) => a.kind.localeCompare(b.kind) || a.pct - b.pct),
+    byHsn: Array.from(hsn.values()).sort((a, b) => a.hsn.localeCompare(b.hsn) || a.pct - b.pct),
+    totals: {
+      invoices: docs.filter((d) => d.status === "ACTIVE" && d.docType === "INV").length,
+      notes: docs.filter((d) => d.status === "ACTIVE" && d.docType !== "INV").length,
+      cancelled: docs.filter((d) => d.status === "CANCELLED").length,
+      taxable, tax, total,
+    },
+    uninvoiced: r2(uninvoiced),
+  };
+}
