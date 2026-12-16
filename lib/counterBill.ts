@@ -1,3 +1,4 @@
+import { paise, percentInr, priceInr, roundInr } from "./inr";
 // Weigh & Bill counter: the bill itself, as plain data (no React, no network) so it can be tested.
 // A line is one item weighed (or counted) at a rate; the bill is saved as ONE register SALE entry
 // with these lines, so cash, udhaar, stock and Daily Closing work exactly as for any other sale.
@@ -22,22 +23,22 @@ export interface CounterLine {
   discPct?: boolean;
 }
 
-export const r2 = (n: number) => Math.round(n * 100) / 100;
+export const r2 = roundInr;
 export const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** qty × rate, before any discount */
-export const lineGross = (l: Pick<CounterLine, "qty" | "rate">) => r2(Math.max(0, l.qty) * Math.max(0, l.rate));
+export const lineGross = (l: Pick<CounterLine, "qty" | "rate">) => priceInr(Math.max(0, l.qty), Math.max(0, l.rate));
 /** the ₹ taken off this line by its own discount */
 export const lineDisc = (l: Pick<CounterLine, "qty" | "rate" | "disc" | "discPct">) => {
   const g = lineGross(l);
   const d = Math.max(0, l.disc || 0);
-  return r2(Math.min(g, l.discPct ? (g * Math.min(d, 100)) / 100 : d));
+  return r2(Math.min(g, l.discPct ? percentInr(g, Math.min(d, 100)) : d));
 };
 /** what the line costs after its own discount */
 export const lineAmount = (l: Pick<CounterLine, "qty" | "rate" | "disc" | "discPct">) => r2(lineGross(l) - lineDisc(l));
 
 export function billTotal(lines: CounterLine[]): number {
-  return r2(lines.reduce((a, l) => a + lineAmount(l), 0));
+  return lines.reduce((a, l) => a + paise(lineAmount(l)), 0) / 100;
 }
 
 export function billKg(lines: CounterLine[]): number {
@@ -111,7 +112,7 @@ export function totalDiscPct(lines: CounterLine[], a: BillAdjust = {}): number {
 export function billSum(lines: CounterLine[], a: BillAdjust = {}): BillSum {
   const gross = billTotal(lines);
   const raw = Math.max(0, a.discount || 0);
-  const discount = r2(Math.min(gross, a.pct ? (gross * Math.min(raw, 100)) / 100 : raw));
+  const discount = r2(Math.min(gross, a.pct ? percentInr(gross, Math.min(raw, 100)) : raw));
   const afterDisc = r2(gross - discount);
   const net = a.roundOff ? Math.round(afterDisc) : afterDisc;
   const roundOff = r2(net - afterDisc);
@@ -119,12 +120,12 @@ export function billSum(lines: CounterLine[], a: BillAdjust = {}): BillSum {
   let amounts = base;
   if (gross > 0 && net !== gross) {
     // spread the change in paise, by each line's share; the last line takes the rounding remainder
-    const pNet = Math.round(net * 100);
-    const pGross = Math.round(gross * 100);
+    const pNet = paise(net);
+    const pGross = paise(gross);
     let used = 0;
     amounts = base.map((b, i) => {
       if (i === base.length - 1) return (pNet - used) / 100;
-      const p = Math.floor((Math.round(b * 100) * pNet) / pGross);
+      const p = Number(BigInt(paise(b)) * BigInt(pNet) / BigInt(pGross));
       used += p;
       return p / 100;
     });
@@ -149,8 +150,8 @@ export function registerBody(
   let splits: { channel: string; amount: number }[] | null = null;
   if (pay === "SPLIT") {
     splits = (["CASH", "UPI", "CREDIT"] as const).map((c) => ({ channel: c, amount: r2(opts.split?.[c] || 0) })).filter((x) => x.amount > 0);
-    const sum = r2(splits.reduce((a, x) => a + x.amount, 0));
-    if (Math.abs(sum - amountInr) > 0.01) return { err: `Split adds up to ₹${sum}, the bill is ₹${amountInr}.` };
+    const sum = splits.reduce((a, x) => a + paise(x.amount), 0) / 100;
+    if (sum !== amountInr) return { err: `Split adds up to ₹${sum}, the bill is ₹${amountInr}.` };
     if (splits.some((x) => x.channel === "CREDIT") && !party) return { err: "Udhaar needs the customer's name." };
     if (splits.length < 2) splits = null;
   }

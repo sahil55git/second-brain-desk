@@ -1,3 +1,4 @@
+import { paise, priceInr, roundInr as money2 } from "./inr";
 // Quick Register — pure, testable logic (no React, no Prisma).
 //
 // The Quick Register is a counter CASH BOOK for the shop manager. Every
@@ -228,7 +229,6 @@ export interface SplitPart {
   channel: PayChannel;
   amount: number;
 }
-const money2 = (n: number) => Math.round(n * 100) / 100;
 
 export function channelToMode(c: PayChannel): Mode {
   return c === "OWNER_PHONEPE" ? "OTHER" : c;
@@ -265,9 +265,9 @@ export function normalizeSplit(total: number, raw: unknown): { ok: true; parts: 
     parts.push({ channel, amount });
   }
   if (!parts.length) return { ok: false, error: "Enter at least one payment amount" };
-  const sum = money2(parts.reduce((a, p) => a + p.amount, 0));
-  if (Math.abs(sum - money2(total)) > 0.01) {
-    return { ok: false, error: `Payments add up to ₹${sum} but the sale is ₹${money2(total)}` };
+  const sum = parts.reduce((a, p) => a + paise(p.amount), 0);
+  if (sum !== paise(total)) {
+    return { ok: false, error: `Payments add up to ₹${sum / 100} but the sale is ₹${money2(total)}` };
   }
   return { ok: true, parts };
 }
@@ -323,25 +323,26 @@ export function normalizeBillLines(raw: unknown): { ok: true; lines: BillLine[] 
 export function allocateBill<C>(lines: { amount: number }[], parts: { channel: C; amount: number }[]): { line: number; channel: C; amount: number; first: boolean }[] {
   const out: { line: number; channel: C; amount: number; first: boolean }[] = [];
   let p = 0;
-  let left = parts.length ? parts[0].amount : 0;
+  const due = lines.reduce((sum, l) => sum + paise(l.amount), 0);
+  const paid = parts.reduce((sum, part) => sum + paise(part.amount), 0);
+  if (!Number.isSafeInteger(due) || due !== paid) throw new RangeError("Payment and bill totals differ");
+  let left = parts.length ? paise(parts[0].amount) : 0;
   lines.forEach((ln, li) => {
-    let need = money2(ln.amount);
+    let need = paise(ln.amount);
     let first = true;
-    while (need > 0.004 && p < parts.length) {
-      const take = money2(Math.min(need, left));
+    while (need > 0 && p < parts.length) {
+      const take = Math.min(need, left);
       if (take > 0) {
-        out.push({ line: li, channel: parts[p].channel, amount: take, first });
+        out.push({ line: li, channel: parts[p].channel, amount: take / 100, first });
         first = false;
       }
-      need = money2(need - take);
-      left = money2(left - take);
-      if (left <= 0.004) {
+      need -= take;
+      left -= take;
+      if (left <= 0) {
         p++;
-        left = p < parts.length ? parts[p].amount : 0;
+        left = p < parts.length ? paise(parts[p].amount) : 0;
       }
     }
-    // Rounding left a paisa over: it goes on the last channel.
-    if (need > 0.004 && parts.length) out.push({ line: li, channel: parts[parts.length - 1].channel, amount: need, first });
   });
   return out;
 }
@@ -350,11 +351,10 @@ export function allocateBill<C>(lines: { amount: number }[], parts: { channel: C
 // Customer estimate ("how much for this qty?" / "how much oil for this cash?").
 // Nothing is saved; it only does the sums for the counter.
 // ---------------------------------------------------------------------------
-const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Price of `qty` units at `rate` per unit (0 when either is missing). */
 export function estimatePrice(qty: number, rate: number): number {
-  return qty > 0 && rate > 0 ? r2(qty * rate) : 0;
+  return qty > 0 && rate > 0 ? priceInr(qty, rate) : 0;
 }
 
 /** How much a customer gets for `cash` at `rate` per unit (3 decimals, rounded down so it never over-gives). */
@@ -518,30 +518,36 @@ export function dayTotals(entries: RegisterEntryLike[], jwEvents: CashEvent[] = 
     byKind: {},
   };
   for (const e of entries) {
-    t.byKind[e.kind] = (t.byKind[e.kind] || 0) + e.amountInr;
+    t.byKind[e.kind] = (t.byKind[e.kind] || 0) + paise(e.amountInr);
   }
   for (const e of postedEntries(entries)) {
     const side = KIND_SIDE[e.kind];
-    if (e.kind === "PIGMEE") t.pigmee += e.amountInr;
-    else if (e.kind === "OWNER_DRAW") t.ownerDraw += e.amountInr;
+    if (e.kind === "PIGMEE") t.pigmee += paise(e.amountInr);
+    else if (e.kind === "OWNER_DRAW") t.ownerDraw += paise(e.amountInr);
     else if (e.paymentMode === "CASH") {
-      if (side === "in") t.cashIn += e.amountInr;
-      else t.cashOut += e.amountInr;
+      if (side === "in") t.cashIn += paise(e.amountInr);
+      else t.cashOut += paise(e.amountInr);
     } else if (e.paymentMode === "CREDIT") {
-      if (side === "in") t.creditGiven += e.amountInr;
-      else if (e.kind === "SALE_RETURN") t.creditGiven -= e.amountInr; // returned on udhaar: the customer owes less
-      else t.creditTaken += e.amountInr;
-    } else if (entryChannel(e) === "OWNER_PHONEPE") t.ownerPhonePeIn += e.amountInr;
-    else if (side === "in") t.upiIn += e.amountInr;
-    else t.upiOut += e.amountInr;
+      if (side === "in") t.creditGiven += paise(e.amountInr);
+      else if (e.kind === "SALE_RETURN") t.creditGiven -= paise(e.amountInr); // returned on udhaar: the customer owes less
+      else t.creditTaken += paise(e.amountInr);
+    } else if (entryChannel(e) === "OWNER_PHONEPE") t.ownerPhonePeIn += paise(e.amountInr);
+    else if (side === "in") t.upiIn += paise(e.amountInr);
+    else t.upiOut += paise(e.amountInr);
   }
   for (const ev of jwEvents) {
-    if (ev.amount >= 0) t.jwIn += ev.amount;
-    else t.jwOut += -ev.amount;
+    if (paise(ev.amount) >= 0) t.jwIn += paise(ev.amount);
+    else t.jwOut += -paise(ev.amount);
   }
   for (const ev of jwUpiEvents) {
-    if (ev.amount >= 0) t.upiIn += ev.amount;
-    else t.upiOut += -ev.amount;
+    if (paise(ev.amount) >= 0) t.upiIn += paise(ev.amount);
+    else t.upiOut += -paise(ev.amount);
+  }
+  for (const key of Object.keys(t) as (keyof DayTotals)[]) {
+    if (key !== "byKind") t[key] /= 100;
+  }
+  for (const key of Object.keys(t.byKind) as RegisterKind[]) {
+    t.byKind[key] = (t.byKind[key] ?? 0) / 100;
   }
   return t;
 }
@@ -557,16 +563,16 @@ export function systemCash(
   jwEvents: CashEvent[],
   uptoMs?: number
 ): number {
-  let c = opening;
+  let c = paise(opening);
   for (const e of postedEntries(entries)) {
     if (uptoMs !== undefined && +new Date(e.createdAt) > uptoMs) continue;
-    c += entryCashEffect(e);
+    c += paise(entryCashEffect(e));
   }
   for (const ev of jwEvents) {
     if (uptoMs !== undefined && ev.at > uptoMs) continue;
-    c += ev.amount;
+    c += paise(ev.amount);
   }
-  return c;
+  return c / 100;
 }
 
 /**
@@ -582,7 +588,7 @@ export function toClosingBuckets(
   uptoMs?: number
 ): CashInputs {
   const b: CashInputs = {
-    cashInOpening: opening,
+    cashInOpening: paise(opening),
     cashInSales: 0,
     cashInOther: 0,
     cashOutGrn: 0,
@@ -594,7 +600,7 @@ export function toClosingBuckets(
   };
   for (const e of postedEntries(entries)) {
     if (uptoMs !== undefined && +new Date(e.createdAt) > uptoMs) continue;
-    const eff = entryCashEffect(e);
+    const eff = paise(entryCashEffect(e));
     if (!eff) continue;
     switch (e.kind) {
       case "SALE":
@@ -622,9 +628,10 @@ export function toClosingBuckets(
   }
   for (const ev of jwEvents) {
     if (uptoMs !== undefined && ev.at > uptoMs) continue;
-    if (ev.amount >= 0) b.cashInOther += ev.amount;
-    else b.cashOutGrn += -ev.amount;
+    if (ev.amount >= 0) b.cashInOther += paise(ev.amount);
+    else b.cashOutGrn -= paise(ev.amount);
   }
+  for (const key of Object.keys(b) as (keyof CashInputs)[]) b[key] /= 100;
   return b;
 }
 
@@ -651,13 +658,13 @@ export function openingFor(
   closings: ClosingLike[],
   laterMovementsFor: (date: string, afterMs: number) => number
 ): { value: number; source: "override" | "lastClosing" | "none"; fromDate?: string } {
-  if (typeof overrides[date] === "number") return { value: overrides[date], source: "override" };
+  if (typeof overrides[date] === "number") return { value: money2(overrides[date]), source: "override" };
   const prev = closings
     .filter((c) => c.session === "NIGHT" && c.date < date)
     .sort((a, b) => (a.date === b.date ? +new Date(b.createdAt) - +new Date(a.createdAt) : a.date < b.date ? 1 : -1))[0];
   if (!prev) return { value: 0, source: "none" };
   return {
-    value: prev.counterCashInr + laterMovementsFor(prev.date, +new Date(prev.createdAt)),
+    value: (paise(prev.counterCashInr) + paise(laterMovementsFor(prev.date, +new Date(prev.createdAt)))) / 100,
     source: "lastClosing",
     fromDate: prev.date,
   };

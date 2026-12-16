@@ -1,3 +1,4 @@
+import { roundInr } from "@/lib/inr";
 import { gate } from "@/lib/staffGate";
 // Quick Register — save a cash count as a normal DailyClosing row.
 // Tally 1 = AFTERNOON, Tally 2 = NIGHT. System cash is computed HERE on the
@@ -48,9 +49,9 @@ export async function POST(req: NextRequest) {
   }
   const coins = Math.max(0, Number(body.coins) || 0);
   // A typed "total cash counted" replaces the note-by-note addition (notes are then not needed).
-  const directIn = quick?.total ?? Math.round((Number(body.directInr) || 0) * 100) / 100;
+  const directIn = quick?.total ?? roundInr(Number(body.directInr) || 0);
   const direct = directIn > 0 && directIn <= 100_000_000 ? directIn : 0;
-  const counted = direct > 0 ? direct : denominationTotal(denoms, coins);
+  const counted = roundInr(direct > 0 ? direct : denominationTotal(denoms, coins));
 
   const result = await safeDbCall(async () => {
     const now = new Date();
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
     if (body.useMemo === true) {
       const cutoff = cashCutoffMs(body.date, session, now.getTime());
       const view = await loadMemoView(body.date, entries as unknown as RegisterEntryLike[], jwEvents, cutoff, buckets.cashInOpening);
-      if (view.sheet.anyTyped) systemCash = view.adjustedCash;
+      if (view.sheet.anyTyped) systemCash = roundInr(view.adjustedCash);
     }
     const gap = cashGapFlag({ ...buckets, cashInOpening: buckets.cashInOpening + (systemCash - base.systemCash) }, counted);
     const { diff, flagged } = gap;

@@ -1,3 +1,4 @@
+import { paise, percentInr, priceInr, roundInr } from "./inr";
 // GST computation for Sales/Purchase (erp-architecture-plan.md, Phase 2).
 // Regular dealer: intra-state supply is split CGST + SGST (half the rate
 // each); inter-state supply is a single IGST at the full rate. Which one
@@ -37,8 +38,7 @@ export interface GstTotals {
 /** Round to 2 dp, guarding against binary-float noise (e.g. 1.005). */
 export function round2(n: number): number {
   if (!Number.isFinite(n)) return 0;
-  // +Number.EPSILON nudge so values like 1.005 round up, not down.
-  return Math.round((n + Number.EPSILON) * 100) / 100;
+  return roundInr(n);
 }
 
 /**
@@ -66,9 +66,9 @@ export function computeLine(line: GstLineInput): GstLineResult {
   const gstPct = Number(line.gstRatePct) || 0;
 
   const disc = Math.min(100, Math.max(0, Number(line.discountPct) || 0));
-  const lineSubtotalInr = round2(qty * rate * (1 - disc / 100));
-  const lineTaxInr = round2((lineSubtotalInr * gstPct) / 100);
-  const lineTotalInr = round2(lineSubtotalInr + lineTaxInr);
+  const lineSubtotalInr = priceInr(qty, rate, disc);
+  const lineTaxInr = percentInr(lineSubtotalInr, gstPct);
+  const lineTotalInr = (paise(lineSubtotalInr) + paise(lineTaxInr)) / 100;
 
   return { lineSubtotalInr, lineTaxInr, lineTotalInr };
 }
@@ -83,29 +83,24 @@ export function computeTotals(
   lines: GstLineInput[],
   treatment: GstTreatment
 ): GstTotals {
-  let subtotalInr = 0;
-  let totalTaxInr = 0;
-
+  let subtotal = 0;
+  let tax = 0;
   for (const line of lines) {
     const r = computeLine(line);
-    subtotalInr = round2(subtotalInr + r.lineSubtotalInr);
-    totalTaxInr = round2(totalTaxInr + r.lineTaxInr);
+    subtotal += paise(r.lineSubtotalInr);
+    tax += paise(r.lineTaxInr);
   }
-
-  let cgstInr = 0;
-  let sgstInr = 0;
-  let igstInr = 0;
-
-  if (treatment === "inter") {
-    igstInr = totalTaxInr;
-  } else {
-    // Split in two; give any leftover paisa to CGST so the halves sum exactly.
-    cgstInr = round2(totalTaxInr / 2);
-    sgstInr = round2(totalTaxInr - cgstInr);
+  if (![subtotal, tax, subtotal + tax].every(Number.isSafeInteger)) {
+    throw new RangeError("Invoice amount exceeds safe paise precision");
   }
-
-  const totalInr = round2(subtotalInr + totalTaxInr);
-  return { subtotalInr, cgstInr, sgstInr, igstInr, totalInr };
+  const cgst = treatment === "intra" ? Math.ceil(tax / 2) : 0;
+  return {
+    subtotalInr: subtotal / 100,
+    cgstInr: cgst / 100,
+    sgstInr: treatment === "intra" ? (tax - cgst) / 100 : 0,
+    igstInr: treatment === "inter" ? tax / 100 : 0,
+    totalInr: (subtotal + tax) / 100,
+  };
 }
 
 /** Format an invoice number from prefix + counter, e.g. "INV-" + 42 =>
