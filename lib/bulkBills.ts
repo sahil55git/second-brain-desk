@@ -86,3 +86,35 @@ export async function finishBills(
   }
   return { done, failed, skipped };
 }
+
+// The preview and the submitted steps must always come from the same plan.
+// Only undecided queue bills accept a mode override. Sum in paise.
+export function reviewBatch(bills: BulkBill[], action: BulkAction, mode: BulkPayment,
+  overrides: ReadonlyMap<string, BulkPayment>) {
+  let cash = 0, upi = 0;
+  const rows = bills.map(bill => {
+    const selected = overrides.get(bill.key) ?? mode;
+    const steps = billSteps(bill, action, selected);
+    const status = payStatus(bill.modes, bill.track);
+    let c = 0, u = 0, release = false, editable = false;
+    for (const step of steps) {
+      if (step.action === "cashOk") c = Math.round(status.cashDue * 100);
+      if (step.action === "upiOk") u = Math.round(status.upiDue * 100);
+      if (step.action === "handover") release = true;
+      if (step.action === "settle") {
+        editable = true;
+        release = step.release;
+        for (const part of step.parts) {
+          if (part.mode === "CASH") c += Math.round(part.amount * 100);
+          else u += Math.round(part.amount * 100);
+        }
+      }
+    }
+    cash += c;
+    upi += u;
+    return { bill, steps, selected, editable, release, cash: c / 100, upi: u / 100 };
+  });
+  return { rows, cash: cash / 100, upi: upi / 100,
+    count: rows.filter(row => row.steps.length).length,
+    signature: JSON.stringify(rows.map(r => [r.bill.key, r.bill.ids, r.cash, r.upi, r.steps])) };
+}

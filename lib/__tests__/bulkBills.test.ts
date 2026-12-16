@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { billSteps, dueOf, finishBills, oilReadyOf, planBills, selectedBills, type BulkBill } from "../bulkBills";
+import { billSteps, dueOf, finishBills, reviewBatch, oilReadyOf, planBills, selectedBills, type BulkBill } from "../bulkBills";
 import { cashierSummary } from "../cashierSummary";
 import { groupBills, type SaleRow } from "../counterRecords";
 
@@ -76,5 +76,30 @@ describe("shared counter and cashier actions", () => {
     const bills = groupBills(rows, () => "Oil");
     expect(selectedBills(bills, bills.map(b => b.key)).pickedDue).toBe(1100);
     expect(cashierSummary(rows)).toMatchObject({ toReceive: 1100, billsToPay: 2 });
+  });
+});
+
+
+describe("batch review", () => {
+  const queue = { ...bill, total: 10.15, track: { ...bill.track, payPending: true } };
+  const second = { ...queue, key: "two", ids: ["two"], total: 15.65 };
+  it("uses internal keys even when bill numbers match", () => {
+    const review = reviewBatch([queue, second], "both", "CASH", new Map([["two", "UPI"]]));
+    expect([review.cash, review.upi]).toEqual([10.15, 15.65]);
+    expect(review.rows.map(r => r.steps)).toEqual([billSteps(queue,"both","CASH"), billSteps(second,"both","UPI")]);
+    expect(review.rows.every(r => r.release)).toBe(true);
+  });
+  it("preserves existing splits and excludes credit", () => {
+    const review = reviewBatch([bill], "money", "UPI", new Map([["one","CASH"]]));
+    expect(review.rows[0]).toMatchObject({ cash: 300, upi: 500, editable: false, release: false });
+  });
+  it("does not collect payments during oil-only action", () => {
+    expect(reviewBatch([queue, bill], "oil", "UPI", new Map())).toMatchObject({ count: 0, cash: 0, upi: 0 });
+  });
+  it("invalidates verification on mode or bill changes and adds paise exactly", () => {
+    const review = reviewBatch([queue, second], "money", "UPI", new Map());
+    expect(review.upi).toBe(25.8);
+    expect(review.signature).not.toBe(reviewBatch([queue, second], "money", "CASH", new Map()).signature);
+    expect(review.signature).not.toBe(reviewBatch([queue], "money", "UPI", new Map()).signature);
   });
 });
