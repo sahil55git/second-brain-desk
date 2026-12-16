@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cleanSettings, minutesLate } from "@/lib/staffRules";
 import { prisma, safeDbCall } from "@/lib/db";
 import { businessDate } from "@/lib/register";
+import { widgetDay } from "@/lib/widgetDay";
 import { loadHubData } from "@/lib/hubData";
 import { homeSummary, rangeSummary } from "@/lib/homeSummary";
 import { udhaarReport } from "@/lib/bizReports";
@@ -35,19 +36,16 @@ export async function GET(req: NextRequest) {
     // from the 1st of the month (for the month figures) or 8 days back, whichever is earlier
     const monthStart = `${today.slice(0, 7)}-01`;
     const from = monthStart < shift(today, -8) ? monthStart : shift(today, -8);
-    const data = owner ? await loadHubData(from, today) : null;
-    // the phone owner's open tasks (from the chat)
-    // "My work" widget: what this phone's user entered today, and what is waiting (no money for staff)
-    const user = await prisma.user.findUnique({ where: { username: dev.username }, select: { name: true } }).catch(() => null);
+    // Reuse the owner's report snapshot. Staff only need today's register and open work.
+    const [data, user, pendingOk, tasks, staffRows] = await Promise.all([
+      owner ? loadHubData(from, today) : null,
+      prisma.user.findUnique({ where: { username: dev.username }, select: { name: true } }).catch(() => null),
+      prisma.registerEntry.findMany({ where: { date: { gte: shift(today, -60) }, details: { path: ["approval"], equals: "pending" } }, orderBy: { createdAt: "desc" }, take: 20, select: { kind: true, amountInr: true, partyName: true, createdByName: true, date: true } }).catch(() => []),
+      prisma.task.findMany({ where: { username: dev.username, doneAt: null }, orderBy: [{ due: "asc" }, { createdAt: "asc" }], take: 12 }).catch(() => []),
+      owner ? staffBlock(today) : null,
+    ]);
     const myName = user?.name || dev.username;
-    const mine = await prisma.registerEntry.findMany({ where: { date: today, createdByName: myName }, select: { kind: true, amountInr: true, createdAt: true, details: true } }).catch(() => []);
-    const jwOpen = await prisma.jobWorkIntake.findMany({ where: { settled: false }, select: { seedKg: true } }).catch(() => []);
-    const pendingOk = await prisma.registerEntry.findMany({ where: { date: { gte: shift(today, -60) }, details: { path: ["approval"], equals: "pending" } }, orderBy: { createdAt: "desc" }, take: 20, select: { kind: true, amountInr: true, partyName: true, createdByName: true, date: true } }).catch(() => []);
-    const tasks = await prisma.task.findMany({ where: { username: dev.username, doneAt: null }, orderBy: [{ due: "asc" }, { createdAt: "asc" }], take: 12 }).catch(() => []);
-    // owner's "Staff ledger" widget: what we owe each person, who is in / late / absent today (private: owner only)
-    const staffRows = owner ? await staffBlock(today) : null;
-    // Cashier desk widget: money still to receive and oil waiting (counts for owner and staff)
-    const saleRows = await prisma.registerEntry.findMany({ where: { date: today }, orderBy: { createdAt: "asc" } }).catch(() => []);
+    const { saleRows, mine, jwOpen } = await widgetDay(today, myName, data);
     const cashier = cashierSummary(JSON.parse(JSON.stringify(saleRows)) as SaleRow[], now);
     return { dev, barrels, data, today, owner, tasks, mine, jwOpen, pendingOk, myName, staffRows, cashier };
   });
@@ -65,14 +63,14 @@ export async function GET(req: NextRequest) {
     return { sold: x.sold, changePct: x.changePct, bills: x.bills, cashIn: x.cashIn, upiIn: x.upiIn, spent: x.spent, creditGiven: x.creditGiven };
   };
   const nowDays = (d: string) => Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 86400000));
-  const udhaarTop = biz
-    ? udhaarReport(biz, today).rows.filter((x) => x.balance > 0).slice(0, 5).map((x) => ({ name: x.name, balance: x.balance, days: nowDays(x.last) }))
+  const outstanding = biz
+    ? udhaarReport(biz, today).rows.filter((x) => x.balance > 0).map((x) => ({ name: x.name, balance: x.balance, days: nowDays(x.last) }))
     : [];
   const runout = biz ? runOut(biz, today) : [];
   const taskList = [...tasks].sort((a, c) => (a.due || "9999").localeCompare(c.due || "9999"));
   const tipList = tips({
     runout,
-    udhaar: udhaarTop.length ? (biz ? udhaarReport(biz, today).rows.filter((x) => x.balance > 0).map((x) => ({ name: x.name, balance: x.balance, days: nowDays(x.last) })) : []) : [],
+    udhaar: outstanding,
     barrels: b,
     cashCounted: money ? money.cashCounted : null,
     hourIst,
@@ -87,8 +85,8 @@ export async function GET(req: NextRequest) {
         entries: mine.length,
         last: mine.length ? new Date(Math.max(...mine.map((e: { createdAt: Date }) => e.createdAt.getTime()))).toISOString() : null,
         waitingOk: mine.filter((e: { details: unknown }) => (e.details as { approval?: string } | null)?.approval === "pending").length,
-        jobWorkLots: jwOpen.length,
-        jobWorkKg: Math.round(jwOpen.reduce((a: number, j: { seedKg: number }) => a + j.seedKg, 0)),
+        jobWorkLots: jwOpen.count,
+        jobWorkKg: Math.round(jwOpen.kg),
       },
       // entries waiting for the owner's OK: the owner sees each one, staff only their own count (in "me")
       approvals: owner ? pendingOk.map((e: { kind: string; amountInr: number; partyName: string | null; createdByName: string | null; date: string }) => ({ kind: e.kind, amount: e.amountInr, party: e.partyName, by: e.createdByName, date: e.date })) : null,
@@ -107,7 +105,7 @@ export async function GET(req: NextRequest) {
       week: range("week"),
       month: range("month"),
       days7: s ? s.week.map((w) => ({ label: w.label, total: w.total })) : [],
-      udhaarTop,
+      udhaarTop: outstanding.slice(0, 5),
       jobWork: s ? { waiting: s.jobWork.waiting, waitingKg: s.jobWork.waitingKg, overdue: s.jobWork.overdue, list: s.jobWork.list.slice(0, 5).map((j) => ({ customer: j.customer, seedKg: j.seedKg, ageDays: j.ageDays, due: j.due })) } : null,
       stock: s ? s.stock.slice(0, 6).map((i) => ({ name: i.name, qty: i.qty, unit: i.unit, low: i.low })) : [],
       alerts: widgetAlerts(b, money, hourIst, today),
