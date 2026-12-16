@@ -50,6 +50,8 @@ export interface SavedBill {
   lines: BillLineView[];
   /** payment check and goods hand-over marks (first row) */
   track: BillTrack;
+  /** GST tax invoice number from the GST Desk series (e.g. SC/26-27/0012), when one was issued */
+  gstNo?: string;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -118,6 +120,7 @@ export function groupBills(rows: SaleRow[], labelOf: (item: string | null, label
       total: r2(g.reduce((a, r) => a + r.amountInr, 0)),
       modes,
       track: trackOf(first.details),
+      ...(typeof (first.details as { gstDocNo?: unknown } | null)?.gstDocNo === "string" ? { gstNo: (first.details as { gstDocNo: string }).gstDocNo } : {}),
       lines: Array.from(byLine.entries()).sort((a, b) => a[0] - b[0]).map(([, v]) => v),
     });
   }

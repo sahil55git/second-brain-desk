@@ -713,13 +713,17 @@ export default function CounterApp() {
     if ("err" in r) return setMsg({ ok: false, text: r.err });
     (r.body as unknown as Record<string, unknown>).handover = payQ ? "HELD" : hand;
     if (editing) Object.assign(r.body, { replaces: editing.firstId });
+    // GST Desk issues the tax-invoice number (series SC) on the server
+    if (taxInv.on) (r.body as unknown as Record<string, unknown>).gstInvoice = { gstin: taxInv.gstin.trim().toUpperCase() || undefined, igst: taxInv.igst };
     if (payQ) Object.assign(r.body as unknown as Record<string, unknown>, { cashWait: true, payPending: true });
     else if (hand === "HELD" && holdCash && cashDue > 0) (r.body as unknown as Record<string, unknown>).cashWait = true;
     setBusy(true);
     try {
-      const res = await api<{ data?: { id?: string; queued?: boolean; details?: { billNo?: number } } }>("/api/register", { method: "POST", body: JSON.stringify(r.body) });
+      const res = await api<{ data?: { id?: string; queued?: boolean; details?: { billNo?: number } }; gstDocNo?: string; gstError?: string }>("/api/register", { method: "POST", body: JSON.stringify(r.body) });
       const billNo = res?.data?.details?.billNo;
       const no = billNo ? String(billNo) : k("(saved offline)", "(ಆಫ್‌ಲೈನ್)");
+      // the tax invoice prints the GST series number; the counter bill number stays on it as a reference
+      const gstNo = res?.gstDocNo || "";
       const modes: [string, number][] = payQ
         ? [[k("To pay", "ಪಾವತಿ ಬಾಕಿ"), total]]
         : pay === "SPLIT" ? (["CASH", "UPI", "CREDIT"] as Chan[]).filter((c) => (split[c] || 0) > 0).map((c) => [CHAN_TEXT[c][0], split[c] || 0]) : [[CHAN_TEXT[pay as Chan][0], total]];
@@ -743,9 +747,9 @@ export default function CounterApp() {
         qr: payQ ? (settings.upiQr ? upiFor(total, `Bill ${no} · ${itemsNote(lines)}`) : undefined) : pay !== "CASH" && settings.upiQr ? upiFor(pay === "SPLIT" ? (split.UPI || 0) + (split.CREDIT || 0) : total, `Bill ${no} · ${itemsNote(lines)}`) : undefined,
       };
       // GST tax invoice instead of the plain receipt: same lines and amounts, GST taken out of each price
-      const doc: ReceiptDoc = taxInv.on
+      const doc: ReceiptDoc = taxInv.on || gstNo
         ? taxInvoiceDoc({
-            no,
+            no: gstNo || no,
             when: receiptTime(Date.now()),
             party: party.trim() || undefined,
             gstin: taxInv.gstin.trim() || undefined,
@@ -755,6 +759,7 @@ export default function CounterApp() {
               ...(itemDisc > 0 ? [`Item discount −${rupees(itemDisc)}`] : []),
               ...(sum.discount ? [`${adjust.pct ? `Discount ${adjust.discount}%` : "Discount"} −${rupees(sum.discount)}`] : []),
               ...(sum.roundOff ? [`Round-off ${sum.roundOff > 0 ? "+" : "−"}${rupees(Math.abs(sum.roundOff))}`] : []),
+              ...(gstNo ? [`Counter bill #${no}`] : [res?.gstError ? `GST number not issued: ${res.gstError}` : "GST number pending — issue it in the GST Desk"]),
               ...(plainDoc.notes || []),
             ],
             after: [
@@ -1014,16 +1019,16 @@ export default function CounterApp() {
     return { hsn: it?.hsn ?? DEFAULT_HSN[itemKey || ""] ?? "", pct: it?.gst ?? DEFAULT_GST_PCT };
   }
   const billDoc = (b: SavedBill): ReceiptDoc =>
-    /GST invoice/.test(b.notes || "")
+    b.gstNo || /GST invoice/.test(b.notes || "")
       ? taxInvoiceDoc({
-          no: b.no,
+          no: b.gstNo || b.no,
           when: receiptTime(b.createdAt),
           party: b.party || undefined,
           gstin: /GSTIN ([0-9A-Z]{15})/.exec(b.notes || "")?.[1],
           igst: /\bIGST\b/.test(b.notes || ""),
           lines: b.lines.map((l) => ({ name: l.label, hsn: gstOf(l.item).hsn, pct: gstOf(l.item).pct, amount: l.amount, detail: l.qty ? `${l.qty.toFixed(l.unit === "pcs" ? 0 : 3)} ${l.unit || ""} × ₹${l.rate ?? ""}` : undefined })),
           after: Object.keys(b.modes).length > 1 ? Object.entries(b.modes).map(([m, v]) => ({ label: modeName(m), value: rupees(v) })) : [],
-          notes: [`Mode: ${Object.keys(b.modes).map(modeName).join(" + ")}`, "Re-print"],
+          notes: [`Mode: ${Object.keys(b.modes).map(modeName).join(" + ")}`, ...(b.gstNo ? [`Counter bill #${b.no}`] : []), "Re-print"],
         })
       : plainBillDoc(b);
   const plainBillDoc = (b: SavedBill): ReceiptDoc => ({
