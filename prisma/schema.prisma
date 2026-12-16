@@ -1359,3 +1359,89 @@ model CounterSeq {
   id String @id
   n  Int    @default(0)
 }
+
+// ---------------------------------------------------------------------------
+// GST Desk (docs/GST-DESK.md, lib/gstDesk.ts). Every GST document the app issues: tax invoices from the
+// Weigh & Bill counter (series SC) and the GST Desk (MT), day-end consolidated invoices (DC), credit notes
+// (CN) and debit notes (DN). A number is never reused or edited: a mistake is CANCELLED (kept, with a
+// reason) and a new number is issued. Money is computed once at issue (lib/gstDesk.ts) and never recomputed.
+// docType / series / status / source are text so a new kind needs no enum change.
+model GstDoc {
+  id            String    @id @default(cuid())
+  docType       String // INV | CN | DN
+  series        String // SC | MT | DC | CN | DN (the key; the printed prefix is in docNo)
+  fy            String // "2026-27"
+  seq           Int
+  docNo         String    @unique // printed number, at most 16 characters
+  date          String // "YYYY-MM-DD"
+  period        String // "YYYY-MM"
+  source        String // COUNTER | DESK | DAYEND | NOTE
+  billNo        Int? // Weigh & Bill counter bill number this invoice belongs to
+  partyName     String?
+  partyId       String?
+  gstin         String? // buyer GSTIN; empty = unregistered (B2C)
+  address       String?
+  posCode       String // place of supply state code, e.g. "29"
+  interState    Boolean   @default(false)
+  reverseCharge Boolean   @default(false)
+  supplyKind    String    @default("TAX") // TAX | NIL | EXEMPT | NONGST
+  lines         Json // DocLine[] (lib/gstDesk.ts)
+  taxable       Float     @default(0)
+  igst          Float     @default(0)
+  cgst          Float     @default(0)
+  sgst          Float     @default(0)
+  cess          Float     @default(0)
+  total         Float     @default(0)
+  paymentMode   String?
+  origDocNo     String? // CN / DN: the invoice it changes
+  origDate      String?
+  origTotal     Float?
+  noteReason    String?
+  meta          Json? // DAYEND: { covered: register entry ids }; DESK: { registerGroup }
+  status        String    @default("ACTIVE") // ACTIVE | CANCELLED
+  cancelReason  String?
+  cancelledAt   DateTime?
+  cancelledBy   String?
+  createdBy     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([series, fy, seq])
+  @@index([period])
+  @@index([billNo])
+  @@index([date])
+}
+
+// Running number per GST series and financial year. id = "SC|2026-27".
+model GstSeriesSeq {
+  id String @id
+  n  Int    @default(0)
+}
+
+// One row per tax period: filing status, ARNs, the loaded GSTR-2B file and the month lock.
+// A locked month refuses new, cancelled or changed GST documents dated in it.
+model GstPeriod {
+  period    String    @id // "YYYY-MM"
+  gstr1Arn  String?
+  gstr1At   String?
+  gstr3bArn String?
+  gstr3bAt  String?
+  lockedAt  DateTime?
+  lockedBy  String?
+  notes     String?
+  gstr2b    Json? // TwoBRow[] parsed from the portal's GSTR-2B JSON
+  updatedAt DateTime  @updatedAt
+}
+
+// GST view of a purchase bill (PurchaseBill stays unchanged): ITC decision, reverse charge,
+// the month ITC is taken in. Keyed by PurchaseBill.id; no foreign key so the purchase desk is untouched.
+model GstPurchaseInfo {
+  billId        String   @id
+  itc           String   @default("UNREVIEWED") // ELIGIBLE | INELIGIBLE | BLOCKED | UNREVIEWED
+  reverseCharge Boolean  @default(false)
+  itcPeriod     String?
+  supplierGstin String?
+  note          String?
+  updatedBy     String?
+  updatedAt     DateTime @updatedAt
+}

@@ -8,6 +8,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser, isValidDate, loadConfig, loadDay, saveConfig } from "@/lib/registerServer";
 import { nextBillNo } from "@/lib/counterSeq";
+import { cancelCounterInvoice, counterInvoiceLocked, issueCounterInvoice, issueReturnNote, loadGstSettings } from "@/lib/gstServer";
+import { gstinOk } from "@/lib/gstDesk";
 import { accessFor } from "@/lib/accessServer";
 import { kindToFn, visibleEntries, withoutCostRates } from "@/lib/access";
 import { ALL_KINDS, KIND_SIDE, allocateBill, channelToMode, learnItem, normalizeBillLines, normalizeFreshCrush, normalizeSplit, rateKey, type BillLine, type RegisterKind } from "@/lib/register";
@@ -161,6 +163,19 @@ export async function POST(req: NextRequest) {
 
   // Counter bills may carry a goods hand-over mark (given now / held until the money is checked).
   const trackInit = body.counterBill === true && kind === "SALE" && (body.handover === "HELD" || body.handover === "GIVEN") ? { handover: body.handover as string, handedAt: body.handover === "GIVEN" ? new Date().toISOString() : undefined, ...(body.handover === "HELD" && body.cashWait === true ? { cashWait: true } : {}), ...(body.handover === "HELD" && body.cashWait === true && body.payPending === true ? { payPending: true } : {}) } : null;
+  // GST tax invoice for a counter bill (GST Desk): checked before anything is saved.
+  const gstAsk = body.counterBill === true && kind === "SALE" && body.gstInvoice && typeof body.gstInvoice === "object" ? (body.gstInvoice as { gstin?: unknown; igst?: unknown }) : null;
+  const gstGstin = typeof gstAsk?.gstin === "string" ? gstAsk.gstin.replace(/\s+/g, "").toUpperCase() : "";
+  if (gstGstin && !gstinOk(gstGstin)) return NextResponse.json({ error: "The customer's GSTIN is not valid (format or check digit)." }, { status: 400 });
+  if (replaces) {
+    const old = await safeDbCall(() => prisma.registerEntry.findUnique({ where: { id: replaces }, select: { details: true } }));
+    const oldNo = Number((old.ok ? old.data?.details as { billNo?: unknown } | null : null)?.billNo);
+    if (Number.isInteger(oldNo) && oldNo > 0) {
+      const locked = await safeDbCall(() => counterInvoiceLocked(oldNo));
+      if (locked.ok && locked.data) return NextResponse.json({ error: locked.data }, { status: 409 });
+    }
+  }
+  let replacedBillNo = null as number | null;
   let duplicate = false;
   let conflict = "";
   const result = await safeDbCall(async () => {
@@ -227,6 +242,7 @@ export async function POST(req: NextRequest) {
           throw new Error(conflict);
         }
         await postingLock(tx, "bill:" + meta.billNo);
+        replacedBillNo = meta.billNo;
         const originals = await billRows(tx, old);
         if (meta.track?.paidLater || !originals.some(r => r.id === old.id && r.updatedAt.getTime() === old.updatedAt.getTime()) ||
             await tx.registerEntry.findFirst({ where: { kind: "SALE_RETURN", details: { path: ["returnOf"], equals: meta.billNo } } })) {
@@ -380,6 +396,22 @@ export async function POST(req: NextRequest) {
   if (!result.ok && conflict) return NextResponse.json({ error: conflict }, { status: 409 });
   if (result.ok && duplicate) return NextResponse.json({ data: result.data, duplicate: true });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
+  // GST Desk: cancel the tax invoice of a replaced bill, issue the new one, or a credit note for a return.
+  // Done after the bill is safely saved; a failure here is shown in the GST Desk checks ("bill without its tax invoice").
+  let gstDocNo: string | null = null;
+  let gstError = "";
+  const saved = result.data as { id: string; details?: unknown };
+  const newNo = Number((saved.details as { billNo?: unknown } | null)?.billNo) || null;
+  try {
+    if (replacedBillNo) await cancelCounterInvoice(user, replacedBillNo, `Bill #${replacedBillNo} edited — replaced by bill #${newNo ?? "?"}`);
+    if (body.counterBill === true && kind === "SALE") {
+      const always = gstAsk ? false : (await loadGstSettings()).counterAlways;
+      if (gstAsk || always) gstDocNo = await issueCounterInvoice(user, saved.id, { gstin: gstGstin || null, igst: gstAsk?.igst === true, partyName });
+    }
+    if (kind === "SALE_RETURN" && returnOf) gstDocNo = await issueReturnNote(user, saved.id, returnOf);
+  } catch (e) {
+    gstError = e instanceof Error ? e.message : "GST document not issued";
+  }
   if (pendingOk) {
     // tell the owner on Telegram / Discord when linked; never fail the save over a message
     try {
@@ -388,5 +420,5 @@ export async function POST(req: NextRequest) {
       /* no chat linked */
     }
   }
-  return NextResponse.json({ data: result.data, needsOwnerOk: pendingOk }, { status: 201 });
+  return NextResponse.json({ data: gstDocNo ? { ...(result.data as object), gstDocNo } : result.data, needsOwnerOk: pendingOk, ...(gstDocNo ? { gstDocNo } : {}), ...(gstError ? { gstError } : {}) }, { status: 201 });
 }

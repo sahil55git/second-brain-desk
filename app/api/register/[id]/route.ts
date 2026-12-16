@@ -9,6 +9,7 @@ import { prisma, safeDbCall } from "@/lib/db";
 import { getUser, isValidDate } from "@/lib/registerServer";
 import { businessDate, KIND_SIDE, splitInfo, type RegisterKind } from "@/lib/register";
 import { needsApproval, staffLimit } from "@/lib/approval";
+import { cancelCounterInvoice, cancelReturnNote, counterInvoiceLocked } from "@/lib/gstServer";
 
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await getUser(req);
@@ -32,6 +33,16 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   // A split-payment sale is several linked rows: deleting one removes them all.
   const group = splitInfo(found.data.details);
   const e = found.data;
+  // GST Desk: a bill whose tax invoice is in a filed (locked) month is not cancelled here.
+  let ownNo = Number((e.details as { billNo?: unknown } | null)?.billNo);
+  if (!(ownNo > 0) && group && e.kind === "SALE") {
+    const rowsOf = await safeDbCall(() => prisma.registerEntry.findMany({ where: { kind: "SALE", details: { path: ["split", "id"], equals: group.id } }, select: { details: true } }));
+    ownNo = (rowsOf.ok ? rowsOf.data : []).map((r) => Number((r.details as { billNo?: unknown } | null)?.billNo)).find((n) => Number.isInteger(n) && n > 0) || 0;
+  }
+  if (e.kind === "SALE" && Number.isInteger(ownNo) && ownNo > 0) {
+    const locked = await safeDbCall(() => counterInvoiceLocked(ownNo));
+    if (locked.ok && locked.data) return NextResponse.json({ error: locked.data }, { status: 409 });
+  }
   const result = await safeDbCall(() =>
     prisma.$transaction(async (tx) => {
       const rows = group ? await tx.registerEntry.findMany({ where: { details: { path: ["split", "id"], equals: group.id } } }) : [e];
@@ -59,7 +70,15 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   );
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
   if (!result.data) return NextResponse.json({ error: "This bill already has a return and cannot be cancelled." }, { status: 409 });
-  return NextResponse.json({ ok: true });
+  // GST Desk: the tax invoice (or credit note) of a removed bill is cancelled, never deleted — the number stays in the series.
+  let gstError = "";
+  try {
+    if (e.kind === "SALE" && Number.isInteger(ownNo) && ownNo > 0) await cancelCounterInvoice(user, ownNo, reason || "Bill cancelled at the counter");
+    if (e.kind === "SALE_RETURN") await cancelReturnNote(user, group?.id || e.id, reason || "Return removed");
+  } catch (err) {
+    gstError = err instanceof Error ? err.message : "GST document not cancelled";
+  }
+  return NextResponse.json({ ok: true, ...(gstError ? { gstError } : {}) });
 }
 
 // Fix an entry: amount, quantity, rate, how it was paid, who, notes (and the date, owner only).

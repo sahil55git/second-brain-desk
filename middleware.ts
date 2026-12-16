@@ -12,7 +12,7 @@ import { getToken } from "next-auth/jwt";
 import { pathAllowed, type Perms } from "@/lib/access";
 import { internalKey } from "@/lib/accessKey";
 
-const OWNER_ONLY_PATHS = ["/owner-offline/", "/settings", "/reports", "/records", "/insights", "/command", "/ask", "/rules", "/api/audit"];
+const OWNER_ONLY_PATHS = ["/owner-offline/", "/settings", "/reports", "/records", "/insights", "/command", "/ask", "/rules", "/api/audit", "/gst", "/api/gst"];
 
 // Profiles live in the database, which the edge cannot reach, so we ask a small
 // internal route and remember the answer for a few seconds per login.
