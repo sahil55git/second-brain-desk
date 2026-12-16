@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
     const out = await prisma.$transaction(async (tx) => {
       const row = await tx.gstPeriod.upsert({
         where: { period },
-        create: b.action === "clear2b" ? { period } : { period, ...(data as Prisma.GstPeriodUncheckedCreateInput) },
+        create: b.action === "clear2b" ? { period } : { ...(data as Prisma.GstPeriodUncheckedCreateInput), period },
         update: data,
       });
       await writeAudit(tx, a.user, "EDIT", "GstPeriod", period, summary, before ? { ...before, gstr2b: undefined } : null, { ...row, gstr2b: undefined });
