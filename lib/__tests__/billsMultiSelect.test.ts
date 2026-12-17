@@ -12,11 +12,13 @@ describe("Bills page: compact search, select many, hold money", () => {
     expect(css).toMatch(/\.ctr-search \{ flex: 0 0 auto; height: 40px/);
   });
   it("can select several bills and finish them together", () => {
-    expect(app).toContain("runBulk");
+    expect(app).toContain("<BulkBillsDialog");
+    expect(app).toContain("selectedBills(bills, sel)");
     expect(app).toContain("All pending paid");
     expect(app).toContain("Pending only");
     expect(app).toContain("Oil held only");
-    expect(app).toContain('"handover", { value: "GIVEN" }');
+    expect(read("components/counter/BulkBillsDialog.tsx")).toContain("finishBills(plan,");
+    expect(read("lib/bulkBills.ts")).toContain('action: "handover", value: "GIVEN"');
   });
   it("pay dialog has Hold and a labelled green button", () => {
     expect(rp).toContain("onHold");
@@ -68,7 +70,8 @@ describe("Cashier desk update", () => {
     const cd = readFileSync(join(process.cwd(), "components/counter/CashierDesk.tsx"), "utf8");
     const rp = readFileSync(join(process.cwd(), "components/counter/ReceivePayment.tsx"), "utf8");
     const w = readFileSync(join(process.cwd(), "mobile/android/app/src/main/java/in/mahadevtraders/desk/Widgets.java"), "utf8");
-    expect(cd).toContain("runBulk");
+    expect(cd).toContain("<BulkBillsDialog");
+    expect(cd).toContain("selectedBills(bills, pick)");
     expect(cd).toContain("cd-guide");
     expect(cd).toContain("cd-money");
     expect(cd).toContain("PrinterChip");

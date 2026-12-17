@@ -3,6 +3,11 @@
 // Cashier desk: for the person who takes the money (manager) on a separate device. Held bills wait here;
 // type what the customer gave, see the change, one tap records the cash and releases the goods.
 // Same data and permissions as the counter; nothing is stored on this device except the language and print choice.
+import BulkBillsDialog from "./BulkBillsDialog";
+import { dueOf, oilHeldOf, oilReadyOf, selectedBills, type BulkAction, type BulkPayment } from "@/lib/bulkBills";
+import PaymentRecovery from "./PaymentRecovery";
+import { trackRequest } from "@/lib/paymentRecovery";
+import { useSession } from "next-auth/react";
 import DeskVoice from "./DeskVoice";
 import { voiceCashDue, type DeskCommand } from "@/lib/deskVoice";
 import { onAccent, parseTheme } from "@/lib/counterTheme";
@@ -15,7 +20,7 @@ import UnprintedSlips from "@/components/print/UnprintedSlips";
 import { changeFor, noteChips } from "@/lib/cashDesk";
 import { billMatches, billsSummary, groupBills, type SaleRow, type SavedBill } from "@/lib/counterRecords";
 import { daySummaryDoc } from "@/lib/counterShare";
-import { handoverOf, heldNeed, heldQueue, isTracked, keptList, oilBlockedAmount, payStatus, waitText } from "@/lib/counterTrack";
+import { handoverOf, heldNeed, heldQueue, isTracked, keptList, payStatus, waitText } from "@/lib/counterTrack";
 import { billName, qtyText, oilKgText } from "@/lib/counterName";
 import { receiptTime, rupees, type ReceiptDoc } from "@/lib/receipt";
 import { businessDate } from "@/lib/register";
@@ -30,6 +35,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
 
 export default function CashierDesk() {
+  const { data: counterSession } = useSession();
+  const counterUser = (counterSession?.user as { username?: string } | undefined)?.username || "";
   const [kn, setKn] = useState(false);
   const k = (en: string, ka: string) => (kn ? ka : en);
   const [tab, setTab] = useState<Tab>("queue");
@@ -62,9 +69,8 @@ export default function CashierDesk() {
   // select many bills and finish them together (money received / give oil)
   const [selMode, setSelMode] = useState(false);
   const [pick, setPick] = useState<string[]>([]);
-  const [bulk, setBulk] = useState<null | "money" | "oil" | "both">(null);
-  const [bulkPay, setBulkPay] = useState<"CASH" | "UPI">("CASH");
-  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulk, setBulk] = useState<BulkAction | null>(null);
+  const [bulkPay, setBulkPay] = useState<BulkPayment>("CASH");
   // reports: any date range, loaded on demand
   const [rBills, setRBills] = useState<SavedBill[]>([]);
   const [rFrom, setRFrom] = useState("");
@@ -119,16 +125,7 @@ export default function CashierDesk() {
     }
   }, []);
 
-  const dueOf = (b: SavedBill) => {
-    if (!isTracked(b.track)) return 0;
-    if (b.track.payPending) return b.total;
-    const ps = payStatus(b.modes, b.track);
-    return ps.cashDue + ps.upiDue;
-  };
-  const oilHeldOf = (b: SavedBill) => isTracked(b.track) && handoverOf(b.track) === "HELD";
-  const oilReadyOf = (b: SavedBill) => oilHeldOf(b) && !b.track.payPending && oilBlockedAmount(b.modes, b.track) <= 0;
-  const picked = bills.filter((b) => pick.includes(b.key));
-  const pickedDue = picked.reduce((s, b) => s + dueOf(b), 0);
+  const { picked, pickedDue } = selectedBills(bills, pick);
   const toPay = bills.filter((b) => dueOf(b) > 0);
   const toPayTotal = r2(toPay.reduce((s, b) => s + dueOf(b), 0));
   const togglePick = (key: string) => setPick((s) => (s.includes(key) ? s.filter((x) => x !== key) : [...s, key]));
@@ -151,42 +148,6 @@ export default function CashierDesk() {
     setTab("bills"); setQ(""); setSelMode(true); setPick(selection.map(b => b.key)); setBulkPay("CASH"); setBulk("money");
   }
 
-  const runBulk = async (what: "money" | "oil" | "both") => {
-    setBulkBusy(true);
-    setMsg(null);
-    let done = 0;
-    const skipped: string[] = [];
-    const failed: string[] = [];
-    for (const b of picked) {
-      try {
-        const post = async (action: string, extra: Record<string, unknown> = {}) => {
-          const res = await fetch("/api/register/bill-track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: b.ids, action, ...extra }) });
-          const j = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(j.error || "failed");
-        };
-        const ps = isTracked(b.track) ? payStatus(b.modes, b.track) : null;
-        let did = false;
-        if (what !== "oil" && ps && dueOf(b) > 0) {
-          if (b.track.payPending) await post("settle", { parts: [{ mode: bulkPay, amount: b.total }], upiConfirmed: bulkPay === "UPI", release: what === "both" });
-          else { if (ps.cashDue > 0) await post("cashOk"); if (ps.upiDue > 0) await post("upiOk"); }
-          did = true;
-          putHold(b.key, null);
-        }
-        if (what !== "money" && oilHeldOf(b) && !(what === "both" && b.track.payPending)) {
-          if (what === "oil" && !oilReadyOf(b)) { skipped.push(`#${b.no}`); continue; }
-          await post("handover", { value: "GIVEN" });
-          did = true;
-        }
-        if (did) done++; else skipped.push(`#${b.no}`);
-      } catch { failed.push(`#${b.no}`); }
-    }
-    await load();
-    setBulkBusy(false);
-    setBulk(null);
-    setPick(failed.length ? picked.filter((b) => failed.includes(`#${b.no}`)).map((b) => b.key) : []);
-    if (!failed.length) setSelMode(false);
-    setMsg({ ok: failed.length === 0, text: `${done} ${k("bill(s) done", "ಬಿಲ್ ಮುಗಿದಿದೆ")}${skipped.length ? ` · ${k("nothing to do for", "ಮಾಡಲು ಏನಿಲ್ಲ")} ${skipped.join(", ")}` : ""}${failed.length ? ` · ${k("failed", "ವಿಫಲ")}: ${failed.join(", ")}` : ""}` });
-  };
 
   const queue = useMemo(() => heldQueue(bills), [bills]);
   const kept = useMemo(() => keptList(bills), [bills]);
@@ -240,7 +201,7 @@ export default function CashierDesk() {
     setBusy(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/register/bill-track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: b.ids, action, ...extra }) });
+      const res = await trackRequest(counterUser, b.no, { ids: b.ids, action, ...extra });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Could not update the bill.");
       setMsg({ ok: true, text: done });
@@ -271,7 +232,7 @@ export default function CashierDesk() {
           onHold={(d) => { putHold(bill.key, d); close(); setMsg({ ok: true, text: `#${bill.no} · ⏸ ${k("money taken – on hold. Finish it from the Queue.", "ಹಣ ತೆಗೆದುಕೊಂಡಿದೆ – ಹಿಡಿದಿದೆ. ಸಾಲಿನಿಂದ ಮುಗಿಸಿ.")}` }); }}
           onSubmit={async (a) => {
             try {
-              const res = await fetch("/api/register/bill-track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: bill.ids, action: "settle", ...a }) });
+              const res = await trackRequest(counterUser, bill.no, { ids: bill.ids, action: "settle", ...a });
               const j = await res.json().catch(() => ({}));
               if (!res.ok) return (j.error as string) || "Could not record the payment.";
               const cashPart = a.parts.find((p) => p.mode === "CASH")?.amount || 0;
@@ -445,6 +406,7 @@ const txtStyle = useMemo(() => {
   return (
     <div className="cd" style={txtStyle}>
       <header className="cd-top">
+        <PaymentRecovery operator={counterUser} k={k} refresh={load} />
         <a href="/register/counter" className="cd-back" aria-label={k("Back to Weigh & Bill", "ತೂಕ & ಬಿಲ್‌ಗೆ ಹಿಂತಿರುಗಿ")}>← {k("Weigh & Bill", "ತೂಕ & ಬಿಲ್")}</a>
         <b><CoinIcon size={28} /> {k("Cashier desk", "ಕ್ಯಾಷಿಯರ್ ಡೆಸ್ಕ್")}</b>
         <DeskVoice k={k} onCommand={voiceCommand} />
@@ -463,6 +425,7 @@ const txtStyle = useMemo(() => {
       </nav>
       {guide && <p className="cd-guide" role="status"><span className="gi">{guide.icon}</span><span>{guide.text}</span></p>}
       {err && <p className="cd-err">{err}</p>}
+      {msg && !msg.ok && !sel && <p role="alert" className="cd-err">{msg.text}</p>}
       {msg?.ok && <p className="cd-done" onClick={() => setMsg(null)}>✅ {msg.text}</p>}
 
       <main className="cd-body">
@@ -586,37 +549,18 @@ const txtStyle = useMemo(() => {
           </>
         )}
       </main>
-      {bulk && (() => {
-        const dueB = picked.filter((b) => dueOf(b) > 0);
-        const needMode = bulk !== "oil" && dueB.some((b) => b.track.payPending);
-        const oilB = picked.filter(bulk === "oil" ? oilReadyOf : (b) => oilHeldOf(b) || b.track.payPending);
-        return (
-          <div className="rp-back" role="dialog" aria-label={k("Finish selected bills", "ಆಯ್ದ ಬಿಲ್‌ಗಳನ್ನು ಮುಗಿಸಿ")} onClick={() => !bulkBusy && setBulk(null)}>
-            <div className="rp-sheet" onClick={(e) => e.stopPropagation()}>
-              <div className="rp-head">
-                <b>{bulk === "money" ? k("Money received", "ಹಣ ಬಂತು") : bulk === "oil" ? k("Give oil to customers", "ಗ್ರಾಹಕರಿಗೆ ಎಣ್ಣೆ ಕೊಡಿ") : k("Money received + give oil", "ಹಣ ಬಂತು + ಎಣ್ಣೆ ಕೊಡಿ")}</b>
-                <button type="button" onClick={() => setBulk(null)} aria-label="Close">✕</button>
-              </div>
-              {bulk === "money" && <p className="rp-bulk-note">{dueB.map(b => "#" + b.no).join(", ")}</p>}
-              {bulk !== "oil" && <div className="rp-bulk-sum"><span>{dueB.length} {k("bill(s) with money pending", "ಬಿಲ್‌ಗಳಲ್ಲಿ ಹಣ ಬಾಕಿ")}</span><strong>{rupees(pickedDue)}</strong></div>}
-              {needMode && (
-                <>
-                  <p className="rp-bulk-note">{k("These bills were saved with no payment mode. Received as:", "ಈ ಬಿಲ್‌ಗಳಿಗೆ ಪಾವತಿ ವಿಧಾನ ಇಲ್ಲ. ಪಡೆದದ್ದು:")}</p>
-                  <div className="rp-tabs">
-                    <button type="button" className={bulkPay === "CASH" ? "on" : ""} onClick={() => setBulkPay("CASH")}>{k("Cash", "ನಗದು")}</button>
-                    <button type="button" className={bulkPay === "UPI" ? "on" : ""} onClick={() => setBulkPay("UPI")}>UPI</button>
-                  </div>
-                </>
-              )}
-              {bulk !== "money" && <p className="rp-bulk-note">🛢 {k(`Oil will be given on ${oilB.length} bill(s).`, `${oilB.length} ಬಿಲ್‌ಗಳಲ್ಲಿ ಎಣ್ಣೆ ಕೊಡಲಾಗುತ್ತದೆ.`)}</p>}
-              {bulk === "money" && <p className="rp-bulk-note">{k("Oil stays held until you give it. Udhaar (credit) parts are not touched.", "ಎಣ್ಣೆ ಕೊಡುವವರೆಗೆ ಹಿಡಿದಿರುತ್ತದೆ. ಉದ್ರಿ ಭಾಗ ಮುಟ್ಟುವುದಿಲ್ಲ.")}</p>}
-              <button type="button" className="rp-go" disabled={bulkBusy} onClick={() => void runBulk(bulk)}>
-                {bulkBusy ? "…" : <span className="rp-step"><TickIcon /><b>{k("Confirm", "ಖಚಿತ")} · {picked.length} {k("bills", "ಬಿಲ್")}</b></span>}
-              </button>
-            </div>
-          </div>
-        );
-      })()}
+      {bulk && <BulkBillsDialog
+        bulk={bulk} bulkPay={bulkPay} setBulkPay={setBulkPay}
+        picked={picked} pickedDue={pickedDue} operator={counterUser} k={k}
+        close={() => setBulk(null)} clearDraft={key => putHold(key, null)}
+        refresh={async () => { await load(); }}
+        complete={(failedKeys, message) => {
+          setBulk(null);
+          setPick(failedKeys);
+          if (!failedKeys.length) setSelMode(false);
+          setMsg(message);
+        }}
+      />}
       {sheet}
       {detFor && (
         <BillDetails

@@ -1,7 +1,8 @@
 // What the Android "Cashier desk" widget shows: money still to receive, bills waiting, oil held / ready to give.
 // Pure; the rows are today's register rows (same ones the counter's Bills page reads).
 import { groupBills, type SaleRow } from "@/lib/counterRecords";
-import { heldNeed, heldQueue, isTracked, keptList, payStatus } from "@/lib/counterTrack";
+import { dueOf } from "./bulkBills";
+import { heldNeed, heldQueue, keptList } from "@/lib/counterTrack";
 
 export interface CashierSummary {
   toReceive: number;   // rupees still to come in (cash + UPI, not udhaar)
@@ -17,8 +18,7 @@ export function cashierSummary(rows: SaleRow[], now = Date.now()): CashierSummar
   let toReceive = 0;
   let billsToPay = 0;
   for (const b of bills) {
-    if (!isTracked(b.track)) continue;
-    const due = b.track.payPending ? b.total : (() => { const ps = payStatus(b.modes, b.track); return ps.cashDue + ps.upiDue; })();
+    const due = dueOf(b);
     if (due > 0) { toReceive += due; billsToPay++; }
   }
   const q = heldQueue(bills);

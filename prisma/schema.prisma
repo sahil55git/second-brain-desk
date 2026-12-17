@@ -1366,6 +1366,18 @@ model CounterSeq {
   n  Int    @default(0)
 }
 
+// Operation outcome, not a record of money movement. No payment credentials or customer data.
+model PaymentAttempt {
+  id       String   @id
+  operator String
+  billId   String
+  action   String
+  posted   Boolean
+  at       DateTime @default(now())
+
+  @@index([operator, at])
+}
+
 // ---------------------------------------------------------------------------
 // GST Desk (docs/GST-DESK.md, lib/gstDesk.ts). Every GST document the app issues: tax invoices from the
 // Weigh & Bill counter (series SC) and the GST Desk (MT), day-end consolidated invoices (DC), credit notes

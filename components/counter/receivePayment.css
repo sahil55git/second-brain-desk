@@ -84,3 +84,10 @@
 
 .rp-keep{border-color:#f59e0b}
 @media (orientation:landscape) and (max-height:820px){.rp-acts{gap:6px}.rp-hold{min-width:92px}}
+
+.rp-review{flex:none;min-width:0;overflow-wrap:anywhere}
+.rp-review>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 0;border-bottom:1px solid var(--rp-line)}
+.rp-review .rp-tabs{flex:1 0 100%}
+.rp-verify{display:flex;align-items:center;gap:10px;font-weight:700;min-height:48px;cursor:pointer}
+.rp-verify input{flex:none;width:24px;height:24px;accent-color:var(--rp-ok)}
+.rp-review~.rp-bulk-sum{flex-wrap:wrap;gap:6px}
