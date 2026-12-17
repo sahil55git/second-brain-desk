@@ -678,6 +678,7 @@ export default function ReportsHub() {
           <a className="hub-btn" href="/register">📒 Quick Register</a>
           <a className="hub-btn" href="/stock">📦 Stock tally</a>
           <a className="hub-btn" href="/cash">💵 Cash tally</a>
+          <a className="hub-btn" href="/reports/closing">✅ Day closing</a>
           <a className="hub-btn" href="/tallies">🧮 All tallies</a>
           <a className="hub-btn" href="/">🗂️ Full desk</a>
           <a className="hub-btn" href="/settings">⚙️ Settings</a>
@@ -1160,3 +1161,4 @@ export default function ReportsHub() {
     </div>
   );
 }
+
