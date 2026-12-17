@@ -10,16 +10,16 @@ import type { loadMonth } from "@/lib/gstMonthServer";
 import type { GstSettings } from "@/lib/gstServer";
 import { download, excelBlob } from "@/lib/exporters";
 import { gstWorkbook } from "@/lib/gstExport";
-import { gstr1Json, SERIES_INFO, SERIES_KEYS, STATE_CODES, stateLabel, type DocLine, type Heads, type RateRow } from "@/lib/gstDesk";
+import { daySummary, gstr1Json, SERIES_INFO, SERIES_KEYS, STATE_CODES, stateLabel, type DocLine, type Heads, type RateRow } from "@/lib/gstDesk";
 import { businessDate } from "@/lib/register";
 import "./gst.css";
 
 type Month = Omit<Awaited<ReturnType<typeof loadMonth>>, "openRows">;
 type Doc = Month["docs"][number];
-type Tab = "home" | "docs" | "g1" | "g3" | "buy" | "2b" | "hand" | "set" | "help";
+type Tab = "home" | "day" | "docs" | "g1" | "g3" | "buy" | "2b" | "hand" | "set" | "help";
 
 const TABS: [Tab, string][] = [
-  ["home", "📋 Month"], ["docs", "🧾 Documents"], ["g1", "📤 GSTR-1"], ["g3", "🧮 GSTR-3B"], ["buy", "🛒 Purchases / ITC"], ["2b", "🔁 GSTR-2B"], ["hand", "📦 Hand over & file"], ["set", "⚙️ Settings"], ["help", "❓ Method"],
+  ["home", "📋 Month"], ["day", "📅 Day summary"], ["docs", "🧾 Documents"], ["g1", "📤 GSTR-1"], ["g3", "🧮 GSTR-3B"], ["buy", "🛒 Purchases / ITC"], ["2b", "🔁 GSTR-2B"], ["hand", "📦 Hand over & file"], ["set", "⚙️ Settings"], ["help", "❓ Method"],
 ];
 
 const inr = (n: number | null | undefined) => (n == null || n === ("" as unknown) ? "" : "₹" + (Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -121,6 +121,7 @@ export default function GstDesk() {
             const r = await call<{ docNo: string }>("/api/gst/docs", { method: "POST", body: JSON.stringify({ action: "counter", firstId }) });
             if (r.error) setMsg({ ok: false, text: r.error }); else done(`Issued ${r.data?.docNo}`);
           }} />}
+          {tab === "day" && <DayTab m={m} onPeriod={setPeriod} onDayEnd={(date) => setDlg({ kind: "dayend", date })} />}
           {tab === "docs" && <DocsTab m={m} locked={locked} onNew={(k) => setDlg(k === "invoice" ? { kind: "invoice" } : { kind: "note", type: k })} onNote={(d, type) => setDlg({ kind: "note", type, orig: d })} onCancel={(d) => setDlg({ kind: "cancel", doc: d })} onDayEnd={(date) => setDlg({ kind: "dayend", date })} />}
           {tab === "g1" && <G1Tab m={m} />}
           {tab === "g3" && <G3Tab m={m} />}
@@ -188,6 +189,54 @@ function HomeTab({ m, goto, onDayEnd, onIssue }: { m: Month; goto: (t: Tab) => v
         </ol>
       </div>
     </>
+  );
+}
+
+// ------------------------------------------------------------------ Day summary
+
+function DayTab({ m, onPeriod, onDayEnd }: { m: Month; onPeriod: (p: string) => void; onDayEnd: (d: string) => void }) {
+  const today = businessDate(Date.now());
+  const [date, setDate] = useState(today.startsWith(m.period) ? today : `${m.period}-01`);
+  const s = useMemo(() => daySummary(m.docs, date, m.uninvoiced.find((u) => u.date === date)?.amount || 0), [m.docs, m.uninvoiced, date]);
+  async function excel() {
+    download(`GST day summary ${date}.xlsx`, await excelBlob([
+      { title: "Series", cols: [{ key: "series", label: "Series" }, { key: "from", label: "From" }, { key: "to", label: "To" }, { key: "count", label: "Issued", num: true, sum: true }, { key: "cancelled", label: "Cancelled", num: true, sum: true }, { key: "net", label: "Net", num: true, sum: true }, { key: "total", label: "Amount", num: true, money: true, sum: true }], rows: s.series },
+      { title: "By rate", cols: [{ key: "kind", label: "B2B / B2C" }, { key: "pct", label: "GST %", num: true }, { key: "taxable", label: "Taxable", num: true, money: true, sum: true }, { key: "igst", label: "IGST", num: true, money: true, sum: true }, { key: "cgst", label: "CGST", num: true, money: true, sum: true }, { key: "sgst", label: "SGST", num: true, money: true, sum: true }, { key: "total", label: "Total", num: true, money: true, sum: true }], rows: s.byRate },
+      { title: "By HSN", cols: [{ key: "hsn", label: "HSN" }, { key: "desc", label: "Item" }, { key: "uqc", label: "UQC" }, { key: "qty", label: "Qty", num: true, sum: true }, { key: "pct", label: "GST %", num: true }, { key: "taxable", label: "Taxable", num: true, money: true, sum: true }, { key: "tax", label: "Tax", num: true, money: true, sum: true }], rows: s.byHsn },
+    ]));
+  }
+  return (
+    <div className="gd-sec gd-dayprint">
+      <style>{`@media print { body * { visibility: hidden } .gd-dayprint, .gd-dayprint * { visibility: visible } .gd-dayprint { position: absolute; left: 0; top: 0; width: 100%; border: 0 } .gd-noprint { display: none !important } }`}</style>
+      <div className="gd-row gd-noprint">
+        <label className="f">Day<input type="date" value={date} onChange={(e) => { const d = e.target.value; if (!d) return; setDate(d); if (!d.startsWith(m.period)) onPeriod(d.slice(0, 7)); }} /></label>
+        <button className="gd-btn p" onClick={() => window.print()}>🖨️ Print</button>
+        <button className="gd-btn" onClick={() => void excel()}>⬇️ Excel</button>
+      </div>
+      <h3>GST day summary — {date} · {m.settings.businessName || "Mahadev Traders"} · GSTIN {m.settings.gstin}</h3>
+      <p className="gd-note">A report for checking and your file. It is not an invoice and has no GST number.</p>
+      <div className="gd-cards">
+        <div className="gd-card"><b>{s.totals.invoices}</b><span>Tax invoices</span></div>
+        <div className="gd-card"><b>{s.totals.notes}</b><span>Credit / debit notes</span></div>
+        <div className="gd-card"><b>{s.totals.cancelled}</b><span>Cancelled</span></div>
+        <div className="gd-card"><b>{inr(s.totals.taxable)}</b><span>Taxable (net)</span></div>
+        <div className="gd-card"><b>{inr(s.totals.tax)}</b><span>GST (net)</span></div>
+        <div className="gd-card"><b>{inr(s.totals.total)}</b><span>Total incl. GST</span></div>
+      </div>
+      {s.uninvoiced !== 0 && (
+        <div className="gd-msg err">⛔ Sales of {inr(s.uninvoiced)} on this day have no GST document. <button className="gd-btn gd-noprint" onClick={() => onDayEnd(date)}>Day-end invoice…</button></div>
+      )}
+      <h3>Numbers issued</h3>
+      <table><thead><tr><th>Series</th><th>From</th><th>To</th><th className="n">Issued</th><th className="n">Cancelled</th><th className="n">Net</th><th className="n">Amount</th></tr></thead>
+        <tbody>{s.series.map((r) => <tr key={r.series}><td>{r.series}{r.docType !== "INV" ? (r.docType === "CN" ? " (credit notes)" : " (debit notes)") : ""}</td><td>{r.from}</td><td>{r.to}</td><td className="n">{r.count}</td><td className="n">{r.cancelled}</td><td className="n">{r.net}</td><td className="n">{inr(r.total)}</td></tr>)}</tbody></table>
+      <h3>By rate</h3>
+      <table><thead><tr><th>Buyer</th><th className="n">GST %</th><th className="n">Taxable</th><th className="n">IGST</th><th className="n">CGST</th><th className="n">SGST</th><th className="n">Total</th></tr></thead>
+        <tbody>{s.byRate.map((r) => <tr key={`${r.kind}${r.pct}`}><td>{r.kind === "B2B" ? "Registered (B2B)" : "Unregistered (B2C)"}</td><td className="n">{r.pct}%</td><td className="n">{inr(r.taxable)}</td><td className="n">{inr(r.igst)}</td><td className="n">{inr(r.cgst)}</td><td className="n">{inr(r.sgst)}</td><td className="n">{inr(r.total)}</td></tr>)}</tbody></table>
+      <h3>By HSN</h3>
+      <table><thead><tr><th>HSN</th><th>Item</th><th className="n">Qty</th><th className="n">GST %</th><th className="n">Taxable</th><th className="n">Tax</th></tr></thead>
+        <tbody>{s.byHsn.map((h) => <tr key={`${h.hsn}${h.pct}${h.uqc}`}><td>{h.hsn || "⚠️"}</td><td>{h.desc}</td><td className="n">{h.qty} {h.uqc}</td><td className="n">{h.pct}%</td><td className="n">{inr(h.taxable)}</td><td className="n">{inr(h.tax)}</td></tr>)}</tbody></table>
+      <p className="gd-note">Credit notes are taken off; cancelled numbers count in &quot;Cancelled&quot; but not in money. Compare the total with the day&apos;s cash book.</p>
+    </div>
   );
 }
 

@@ -2,6 +2,8 @@
 // the GSTR-2B match, and the checks that must be clear before the month goes to the CA.
 import { prisma } from "@/lib/db";
 import { splitInfo } from "@/lib/register";
+import { parseCounterConfig } from "@/lib/counterConfig";
+import { DEFAULT_HSN } from "@/lib/counterGst";
 import { asGDoc, labelOf, loadGstSettings } from "@/lib/gstServer";
 import {
   buildGstr1, buildGstr3b, dueDates, exclusiveDoc, gstinOk, periodDays, reconcile2b, stateCodeOf, uncovered,
@@ -119,6 +121,9 @@ export async function loadMonth(period: string) {
   if (!twoB) checks.push({ level: "info", text: "GSTR-2B for this month is not loaded. Download the 2B JSON from the portal (after the 14th of next month) and load it in the 2B tab." });
   else if (match?.some((m) => m.status !== "MATCHED")) checks.push({ level: "warn", text: `GSTR-2B differs from your purchase bills in ${match.filter((m) => m.status !== "MATCHED").length} place(s). See the 2B tab.` });
   if (jobs) checks.push({ level: "info", text: `${jobs} job-work intake(s) this month. Job-work charges are a taxable service; how to invoice them is waiting on the accountant, so they are not in this return.` });
+  const counterRow = await prisma.appSetting.findUnique({ where: { key: "counter" } });
+  const noHsn = parseCounterConfig(counterRow?.data, []).items.filter((i) => !i.hidden && !(i.hsn ?? DEFAULT_HSN[i.key]));
+  if (noHsn.length) checks.push({ level: "warn", text: `Counter items without an HSN code: ${noHsn.map((i) => i.en).slice(0, 6).join(", ")}. Set HSN and GST % in Weigh & Bill → item list, or their tax invoices will be rejected.` });
   const due = dueDates(period, set.frequency);
   checks.push({ level: "info", text: `Due (${set.frequency === "QRMP" ? "QRMP" : "monthly filer"}): GSTR-1 by ${due.gstr1}, GSTR-3B by ${due.gstr3b}. Confirm on the portal.` });
 
