@@ -22,6 +22,7 @@ import {
   type BizData,
   type DateSpan,
 } from "@/lib/bizReports";
+import LossReview from "./LossReview";
 import { businessDate } from "@/lib/register";
 import { stockTallyReport } from "@/lib/bizReports";
 import { blobToBase64, download as downloadBlob, excelBlob, nativeShare, pdfBlob, shareLink, type ExportTable } from "@/lib/exporters";
@@ -773,6 +774,7 @@ export default function ReportsHub() {
         {note && <span className="hub-m">{note}</span>}
       </div>
 
+      {data && R && !error && tab === "dashboard" && <LossReview data={data} span={span} />}
       {!R ? (
         <div className="hub-empty">{error ? "" : "Loading…"}</div>
       ) : tab === "dashboard" ? (
@@ -1160,3 +1162,4 @@ export default function ReportsHub() {
     </div>
   );
 }
+
