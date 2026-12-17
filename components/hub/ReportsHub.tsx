@@ -27,6 +27,7 @@ import { businessDate } from "@/lib/register";
 import { stockTallyReport } from "@/lib/bizReports";
 import { blobToBase64, download as downloadBlob, excelBlob, nativeShare, pdfBlob, shareLink, type ExportTable } from "@/lib/exporters";
 import { CASH_GAP_THRESHOLD_INR } from "@/lib/calculations";
+import OwnerPulse from "./OwnerPulse";
 import { JOBWORK_OVERDUE_DAYS } from "@/lib/reports";
 import {
   DEFAULT_HUB_PREFS,
@@ -779,6 +780,7 @@ export default function ReportsHub() {
         <div className="hub-empty">{error ? "" : "Loading…"}</div>
       ) : tab === "dashboard" ? (
         <>
+          {data && !error && <OwnerPulse data={data} today={t} />}
           <div className="hub-dash-tools">
             <button className="hub-btn" onClick={() => setEditWidgets((v) => !v)}>
               {editWidgets ? "✓ Done" : "🧩 Arrange widgets"}
