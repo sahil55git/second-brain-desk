@@ -4,6 +4,7 @@
 // the pure functions in lib/bizReports.ts over data loaded from
 // /api/reports/hub, so tabs, ranges and CSV downloads need no extra calls.
 
+import InventoryDesk from "./InventoryDesk";
 import ShareButton from "@/components/share/ShareButton";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -1014,6 +1015,7 @@ export default function ReportsHub() {
         </>
       ) : tab === "stock" ? (
         <>
+          {data && !error && <InventoryDesk data={data} span={span} />}
           <div className="hub-kpis">
             <Kpi label="Items in master" value={String(R.stock.items.length)} />
             <Kpi label="At / below reorder level" value={String(R.stock.lowCount)} tone={R.stock.lowCount ? "r" : undefined} />
@@ -1021,7 +1023,7 @@ export default function ReportsHub() {
             <Kpi label="Last physical oil count" value={R.stock.physicalDate || "—"} sub="Daily Closing desk" />
           </div>
           <div className="hub-note">
-            Book stock = opening + purchase bills − sales invoices, for items linked to the Item master, as of {span.to}. Quick Register
+            Book stock = opening + purchase bills − net invoiced sales + adjustments, for items linked to the Item master, as of {span.to}. Quick Register
             entries are counter records (not linked to the master), listed separately so nothing is double-counted.
           </div>
           <Card
