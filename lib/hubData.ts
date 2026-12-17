@@ -30,8 +30,8 @@ export async function loadHubData(from: string, to: string) {
         orderBy: { createdAt: "desc" },
         include: { invoice: { select: { id: true, invoiceNo: true, paymentMode: true, party: { select: { name: true } } } } },
       }),
-      // Until the StockAdjustment table is created, reports still load without corrections.
-      prisma.stockAdjustment.findMany({ where: { date: { lte: to } }, orderBy: { createdAt: "desc" } }).catch(() => []),
+      // Propagate read errors to safeDbCall. Missing corrections can change book stock.
+      prisma.stockAdjustment.findMany({ where: { date: { lte: to } }, orderBy: { createdAt: "desc" } }),
     ]);
     const adjustmentRecords = adjustments.map((a) => ({
       id: a.id,

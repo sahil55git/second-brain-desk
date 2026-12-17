@@ -8,7 +8,7 @@ export type PendingBill = {
   kind: "SALE"; counterBill: true; [key: string]: unknown;
 };
 export type Ticket = { body: PendingBill; at: number; error?: string };
-type Result = { data: { queued?: boolean; details?: { billNo: number }; reference: string } };
+type Result = { data: { queued?: boolean; details?: { billNo: number }; reference: string }; gstDocNo?: string; gstError?: string };
 const inFlight = new Map<string, Promise<Result>>();
 const keyOf = (user: string, id: string) => prefix + encodeURIComponent(user) + ":" + id;
 const changed = () => {
@@ -81,7 +81,7 @@ async function deliver(ticket: Ticket): Promise<Result> {
     if (res.ok && json?.data?.details?.clientId === body.clientId && Number.isSafeInteger(billNo) && billNo > 0) {
       localStorage.removeItem(key);
       changed();
-      return { data: { reference, details: { billNo } } };
+      return { data: { reference, details: { billNo } }, ...(typeof json.gstDocNo === "string" ? { gstDocNo: json.gstDocNo } : {}), ...(typeof json.gstError === "string" ? { gstError: json.gstError } : {}) };
     }
     if (verdict(res.status) === "refused" && localStorage.getItem(key)) {
       persist({ ...ticket, error: String(json?.error || "HTTP " + res.status).slice(0, 200) });

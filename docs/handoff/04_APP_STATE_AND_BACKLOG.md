@@ -13,6 +13,7 @@ Repo `sahil55git/second-brain-desk`, `main`. 171 PRs merged. 137 test files / 1,
 | Quick Register | `/register` (`components/register/QuickRegister.tsx` — large) | Sales, purchases, expenses, job-work, stock movements |
 | Job-Work Desk (older) | `/job-work` | Keeps its own money rule |
 | Manufacturing / barrels / barrel fleet | `/manufacturing`, `/barrels`, `/barrel-fleet` | Batches, blind receiving, BRL-01…20 |
+| GST Desk | `/gst` (owner) | GST invoice numbers (SC counter, MT desk, DC day-end, CN, DN), cancel-not-delete, GSTR-1 tables + draft JSON, GSTR-3B working, purchase ITC, GSTR-2B match, CA hand-over Excel, month lock. See `docs/GST-DESK.md` |
 | Daily closing | `/daily-closing` | Cash + stock counts, ₹300 gap flag |
 | Reports / audit / access | `/reports`, `/audit`, `/access` | Roles OWNER/STAFF, per-page/function permission profiles (`lib/access.ts`) |
 | Bot / Telegram / Discord / WhatsApp | `/api/bot/*` | Chat bot with cron summaries |
@@ -41,7 +42,7 @@ Nothing in the last ~40 PRs has been confirmed on the real tablet / phones / pri
 4. **Kannada strings are drafts** — Nilkant must check them (counter + Mill Desk).
 5. Test on real hardware: tablet + counter scale + printers + mill scale.
 6. **GST/challan question for job-work (5% vs none)** — waiting on the accountant; do not add GST fields to the job-work receipt until answered.
-7. **Vyapar handover** — export/format for the accountant's daily entry.
+7. **Vyapar handover** — replaced by the GST Desk hand-over workbook (`/gst`). Run both side by side for 1–2 months before stopping Vyapar; CA questions in `docs/GST-DESK.md`.
 8. Move from `prisma db push` to proper **migrations** (needs a baseline; do carefully, never `migrate dev` on prod).
 9. Fix the wrong PIN in `docs/BLUETOOTH-SCALE.md` (correct: iScale S-18 PIN **0111**).
 10. Counter v3 not built: **GST credit-note slip for returns**, **UPI paid check**, **server-side discount limit** (currently client-side 10%).

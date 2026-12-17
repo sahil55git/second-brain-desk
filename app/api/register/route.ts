@@ -1,3 +1,4 @@
+import { paise, priceInr, roundInr } from "@/lib/inr";
 import { gate, restricted, unavailable } from "@/lib/staffGate";
 import { parseCounterConfig } from "@/lib/counterConfig";
 import { billRows, checkRefund, postingLock } from "@/lib/posting";
@@ -8,6 +9,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser, isValidDate, loadConfig, loadDay, saveConfig } from "@/lib/registerServer";
 import { nextBillNo } from "@/lib/counterSeq";
+import { cancelCounterInvoice, counterInvoiceLocked, issueCounterInvoice, issueReturnNote, loadGstSettings } from "@/lib/gstServer";
+import { gstinOk } from "@/lib/gstDesk";
 import { accessFor } from "@/lib/accessServer";
 import { kindToFn, visibleEntries, withoutCostRates } from "@/lib/access";
 import { ALL_KINDS, KIND_SIDE, allocateBill, channelToMode, learnItem, normalizeBillLines, normalizeFreshCrush, normalizeSplit, rateKey, type BillLine, type RegisterKind } from "@/lib/register";
@@ -81,7 +84,7 @@ export async function POST(req: NextRequest) {
   if (!isValidDate(body.date)) {
     return NextResponse.json({ error: "date=YYYY-MM-DD is required" }, { status: 400 });
   }
-  const amount = Number(body.amountInr);
+  const amount = roundInr(Number(body.amountInr));
   if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
     return NextResponse.json({ error: "Amount must be a positive number" }, { status: 400 });
   }
@@ -117,9 +120,9 @@ export async function POST(req: NextRequest) {
   if ((kind === "SALE" || kind === "SALE_RETURN" || kind === "PURCHASE") && body.totalSale !== true && Array.isArray(body.lines) && body.lines.length > 1) {
     const nb = normalizeBillLines(body.lines);
     if (!nb.ok) return NextResponse.json({ error: nb.error }, { status: 400 });
-    const sum = Math.round(nb.lines.reduce((a, l) => a + l.amount, 0) * 100) / 100;
-    if (Math.abs(sum - Math.round(amount * 100) / 100) > 0.01) {
-      return NextResponse.json({ error: `Items add up to ₹${sum} but the bill is ₹${amount}` }, { status: 400 });
+    const sum = nb.lines.reduce((a, l) => a + paise(l.amount), 0);
+    if (sum !== paise(amount)) {
+      return NextResponse.json({ error: `Items add up to ₹${sum / 100} but the bill is ₹${amount}` }, { status: 400 });
     }
     billLines = nb.lines;
   }
@@ -160,17 +163,30 @@ export async function POST(req: NextRequest) {
     const cfg = parseCounterConfig(setting.data?.data, []);
     const credit = mode === "CREDIT" || (splitParts?.ok && splitParts.parts.some(p => p.channel === "CREDIT"));
     if (credit && cfg.staffLocks.includes("udhaar")) return restricted(user, "Counter credit locked");
-    const gross = (billLines ?? [{ qty, rate }]).reduce((sum,l) => sum + Math.round(Number(l.qty) * Number(l.rate) * 100), 0);
+    const gross = (billLines ?? [{ qty, rate }]).reduce((sum,l) => sum + paise(priceInr(Number(l.qty), Number(l.rate))), 0);
     const limit = cfg.staffLocks.includes("discount") ? 0 : cfg.staffDiscMaxPct;
     // A permitted final round-off uses the same nearest-rupee rule as billSum.
     const minimum = Math.round(gross * (1 - limit/100));
-    const charged = Math.round(amount * 100);
+    const charged = paise(amount);
     if (!Number.isFinite(gross) || gross <= 0 || (charged < minimum && charged !== Math.round(minimum / 100) * 100))
       return restricted(user, "Counter rate or discount outside permitted range");
   }
 
   // Counter bills may carry a goods hand-over mark (given now / held until the money is checked).
   const trackInit = body.counterBill === true && kind === "SALE" && (body.handover === "HELD" || body.handover === "GIVEN") ? { handover: body.handover as string, handedAt: body.handover === "GIVEN" ? new Date().toISOString() : undefined, ...(body.handover === "HELD" && body.cashWait === true ? { cashWait: true } : {}), ...(body.handover === "HELD" && body.cashWait === true && body.payPending === true ? { payPending: true } : {}) } : null;
+  // GST tax invoice for a counter bill (GST Desk): checked before anything is saved.
+  const gstAsk = body.counterBill === true && kind === "SALE" && body.gstInvoice && typeof body.gstInvoice === "object" ? (body.gstInvoice as { gstin?: unknown; igst?: unknown }) : null;
+  const gstGstin = typeof gstAsk?.gstin === "string" ? gstAsk.gstin.replace(/\s+/g, "").toUpperCase() : "";
+  if (gstGstin && !gstinOk(gstGstin)) return NextResponse.json({ error: "The customer's GSTIN is not valid (format or check digit)." }, { status: 400 });
+  if (replaces) {
+    const old = await safeDbCall(() => prisma.registerEntry.findUnique({ where: { id: replaces }, select: { details: true } }));
+    const oldNo = Number((old.ok ? old.data?.details as { billNo?: unknown } | null : null)?.billNo);
+    if (Number.isInteger(oldNo) && oldNo > 0) {
+      const locked = await safeDbCall(() => counterInvoiceLocked(oldNo));
+      if (locked.ok && locked.data) return NextResponse.json({ error: locked.data }, { status: 409 });
+    }
+  }
+  let replacedBillNo = null as number | null;
   let duplicate = false;
   let conflict = "";
   const result = await safeDbCall(async () => {
@@ -247,6 +263,7 @@ export async function POST(req: NextRequest) {
           throw new Error(conflict);
         }
         await postingLock(tx, "bill:" + meta.billNo);
+        replacedBillNo = meta.billNo;
         const originals = await billRows(tx, old);
         if (meta.track?.paidLater || !originals.some(r => r.id === old.id && r.updatedAt.getTime() === old.updatedAt.getTime()) ||
             await tx.registerEntry.findFirst({ where: { kind: "SALE_RETURN", details: { path: ["returnOf"], equals: meta.billNo } } })) {
@@ -400,6 +417,22 @@ export async function POST(req: NextRequest) {
   if (!result.ok && conflict) return NextResponse.json({ error: conflict }, { status: 409 });
   if (result.ok && duplicate) return NextResponse.json({ data: result.data, duplicate: true });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
+  // GST Desk: cancel the tax invoice of a replaced bill, issue the new one, or a credit note for a return.
+  // Done after the bill is safely saved; a failure here is shown in the GST Desk checks ("bill without its tax invoice").
+  let gstDocNo: string | null = null;
+  let gstError = "";
+  const saved = result.data as { id: string; details?: unknown };
+  const newNo = Number((saved.details as { billNo?: unknown } | null)?.billNo) || null;
+  try {
+    if (replacedBillNo) await cancelCounterInvoice(user, replacedBillNo, `Bill #${replacedBillNo} edited — replaced by bill #${newNo ?? "?"}`);
+    if (body.counterBill === true && kind === "SALE") {
+      const always = gstAsk ? false : (await loadGstSettings()).counterAlways;
+      if (gstAsk || always) gstDocNo = await issueCounterInvoice(user, saved.id, { gstin: gstGstin || null, igst: gstAsk?.igst === true, partyName });
+    }
+    if (kind === "SALE_RETURN" && returnOf) gstDocNo = await issueReturnNote(user, saved.id, returnOf);
+  } catch (e) {
+    gstError = e instanceof Error ? e.message : "GST document not issued";
+  }
   if (pendingOk) {
     // tell the owner on Telegram / Discord when linked; never fail the save over a message
     try {
@@ -408,5 +441,5 @@ export async function POST(req: NextRequest) {
       /* no chat linked */
     }
   }
-  return NextResponse.json({ data: result.data, needsOwnerOk: pendingOk }, { status: 201 });
+  return NextResponse.json({ data: gstDocNo ? { ...(result.data as object), gstDocNo } : result.data, needsOwnerOk: pendingOk, ...(gstDocNo ? { gstDocNo } : {}), ...(gstError ? { gstError } : {}) }, { status: 201 });
 }

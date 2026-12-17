@@ -1,3 +1,4 @@
+import { paise, percentInr, priceInr, roundInr } from "./inr";
 // 💰 Money tools: invoice extras (amount in words, HSN summary, UPI, e-way bill JSON), rate cards,
 // profit & loss, 30-day cash forecast and expense budgets. Pure — tested in lib/__tests__/money.test.ts.
 // GST / e-way output is a helper for the owner and the CA, not tax advice: check on the portal.
@@ -19,10 +20,10 @@ function three(n: number): string {
 }
 /** 12345.5 → "Rupees Twelve Thousand Three Hundred Forty Five and Fifty Paise Only". */
 export function amountInWords(amount: number): string {
-  const total = Math.round(Math.abs(amount) * 100);
+  const total = paise(Math.abs(amount));
   let n = Math.floor(total / 100);
-  const paise = total % 100;
-  if (n === 0 && paise === 0) return "Rupees Zero Only";
+  const fraction = total % 100;
+  if (n === 0 && fraction === 0) return "Rupees Zero Only";
   const parts: string[] = [];
   const crore = Math.floor(n / 10000000); n %= 10000000;
   const lakh = Math.floor(n / 100000); n %= 100000;
@@ -32,7 +33,7 @@ export function amountInWords(amount: number): string {
   if (thousand) parts.push(`${two(thousand)} Thousand`);
   if (n) parts.push(three(n));
   const rupees = parts.join(" ");
-  return `Rupees ${rupees || "Zero"}${paise ? ` and ${two(paise)} Paise` : ""} Only`;
+  return `Rupees ${rupees || "Zero"}${fraction ? ` and ${two(fraction)} Paise` : ""} Only`;
 }
 
 // ---------------------------------------------------------------------------
@@ -45,22 +46,30 @@ export function hsnSummary(lines: TaxLine[], interState: boolean): HsnRow[] {
   for (const l of lines) {
     const hsn = (l.hsnCode || "—").trim() || "—";
     const key = `${hsn}|${l.gstRatePct}`;
-    const taxable = l.lineSubtotalInr * (1 - (l.discountPct || 0) / 100);
-    const tax = l.lineTaxInr ?? (taxable * l.gstRatePct) / 100;
+    // Posted lines already contain the discounted subtotal. Drafts may still carry gross.
+    const taxable = l.lineTaxInr == null
+      ? priceInr(1, l.lineSubtotalInr, l.discountPct || 0)
+      : l.lineSubtotalInr;
+    const tax = l.lineTaxInr ?? percentInr(taxable, l.gstRatePct);
     const row = (by[key] ||= { hsn, rate: l.gstRatePct, taxable: 0, cgst: 0, sgst: 0, igst: 0, tax: 0 });
-    row.taxable += taxable;
-    row.tax += tax;
-    if (interState) row.igst += tax;
-    else { row.cgst += tax / 2; row.sgst += tax / 2; }
+    row.taxable += paise(taxable);
+    row.tax += paise(tax);
   }
-  return Object.values(by).map((r) => ({ ...r, taxable: r2(r.taxable), cgst: r2(r.cgst), sgst: r2(r.sgst), igst: r2(r.igst), tax: r2(r.tax) }));
+  // Split cumulative tax so odd paise across HSN groups reconcile to the invoice.
+  let cumulative = 0;
+  return Object.values(by).map(r => {
+    const cgst = interState ? 0 : Math.ceil((cumulative + r.tax) / 2) - Math.ceil(cumulative / 2);
+    cumulative += r.tax;
+    return { ...r, taxable: r.taxable / 100, tax: r.tax / 100, cgst: cgst / 100,
+      sgst: interState ? 0 : (r.tax - cgst) / 100, igst: interState ? r.tax / 100 : 0 };
+  });
 }
 
 // ---------------------------------------------------------------------------
 // UPI
 // ---------------------------------------------------------------------------
 export function upiPay(vpa: string, name: string, amount: number, note: string): string {
-  const q = new URLSearchParams({ pa: vpa.trim(), pn: name.slice(0, 40), am: amount.toFixed(2), cu: "INR", tn: note.slice(0, 60) });
+  const q = new URLSearchParams({ pa: vpa.trim(), pn: name.slice(0, 40), am: roundInr(amount).toFixed(2), cu: "INR", tn: note.slice(0, 60) });
   return `upi://pay?${q.toString()}`;
 }
 export const validVpa = (v: string | null | undefined) => !!v && /^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(v.trim());

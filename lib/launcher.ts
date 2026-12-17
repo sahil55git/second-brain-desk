@@ -60,6 +60,7 @@ export const DEFAULT_ITEMS: LItem[] = [
   { id: "d-stock", label: "Stock", kind: "App", target: "/stock", icon: "box", fab: true, panel: true },
   { id: "d-parties", label: "Parties", kind: "App", target: "/?desk=parties", icon: "user", fab: false, panel: true },
   { id: "d-reports", label: "Reports", kind: "App", target: "/reports", icon: "chart", fab: false, panel: true },
+  { id: "d-gstdesk", label: "GST Desk", kind: "App", target: "/gst", icon: "chart", fab: false, panel: true },
   { id: "d-vyapar", label: "Vyapar", kind: "Link", target: "https://vyaparapp.in", icon: "link", fab: false, panel: true },
   { id: "d-gst", label: "GST portal", kind: "Link", target: "https://www.gst.gov.in", icon: "link", fab: false, panel: true },
   { id: "d-mandi", label: "Mandi prices", kind: "Link", target: "https://agmarknet.gov.in", icon: "leaf", fab: false, panel: true },

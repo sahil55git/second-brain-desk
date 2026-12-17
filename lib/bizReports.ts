@@ -191,8 +191,9 @@ export function registerItemName(e: Pick<RegisterRow, "kind" | "item" | "itemLab
 export function salesReport(d: BizData, s: DateSpan) {
   const days = daysIn(s);
   const inv = d.sales.filter((x) => inSpan(x.date, s));
-  const reg = d.register.filter((x) => (x.kind === "SALE" || x.kind === "FRESH_CRUSH") && inSpan(x.date, s));
-  const counterReturns = d.register.filter((x) => x.kind === "SALE_RETURN" && inSpan(x.date, s));
+  const posted = postedEntries(d.register);
+  const reg = posted.filter((x) => (x.kind === "SALE" || x.kind === "FRESH_CRUSH") && inSpan(x.date, s));
+  const counterReturns = posted.filter((x) => x.kind === "SALE_RETURN" && inSpan(x.date, s));
   const byItem: Record<string, Bucket> = {};
   const byParty: Record<string, Bucket> = {};
   const byMode: Record<string, number> = {};
@@ -264,7 +265,7 @@ export function salesReport(d: BizData, s: DateSpan) {
 export function purchaseReport(d: BizData, s: DateSpan) {
   const days = daysIn(s);
   const bills = d.purchases.filter((x) => inSpan(x.date, s));
-  const reg = d.register.filter((x) => x.kind === "PURCHASE" && inSpan(x.date, s));
+  const reg = postedEntries(d.register).filter((x) => x.kind === "PURCHASE" && inSpan(x.date, s));
   const byItem: Record<string, Bucket> = {};
   const bySupplier: Record<string, Bucket> = {};
   const byMode: Record<string, number> = {};
@@ -315,7 +316,7 @@ export function purchaseReport(d: BizData, s: DateSpan) {
 export function expenseReport(d: BizData, s: DateSpan) {
   const days = daysIn(s);
   const ex = d.expenses.filter((x) => inSpan(x.date, s));
-  const reg = d.register.filter((x) => (x.kind === "EXPENSE" || x.kind === "PAYMENT") && inSpan(x.date, s));
+  const reg = postedEntries(d.register).filter((x) => (x.kind === "EXPENSE" || x.kind === "PAYMENT") && inSpan(x.date, s));
   const byCategory: Record<string, Bucket> = {};
   const perDay: Record<string, number> = {};
   let deskTotal = 0,
@@ -448,8 +449,9 @@ export function mfgReport(d: BizData, s: DateSpan) {
       flagged,
     };
   });
-  const fresh = freshCrushTotals(d.register.filter((x) => inSpan(x.date, s)));
-  const freshRows = d.register
+  const posted = postedEntries(d.register);
+  const fresh = freshCrushTotals(posted.filter((x) => inSpan(x.date, s)));
+  const freshRows = posted
     .filter((x) => x.kind === "FRESH_CRUSH" && inSpan(x.date, s))
     .map((x) => {
       const dd = normalizeFreshCrush(x.details);
@@ -521,17 +523,32 @@ export function adjustmentReport(d: BizData, s: DateSpan) {
 }
 
 export function stockReport(d: BizData, asOf: string) {
+  // Walk each ledger once. Preserve line order and round only the final totals.
+  const incoming = new Map<string, number>();
+  const outgoing = new Map<string, number>();
+  const corrections = new Map<string, number>();
+  for (const a of d.adjustments || []) {
+    if (a.date <= asOf) corrections.set(a.itemId, (corrections.get(a.itemId) ?? 0) + a.qtyDelta);
+  }
+  for (const bill of d.purchases) {
+    if (bill.date > asOf) continue;
+    for (const line of bill.lineItems || []) {
+      if (line.itemId) incoming.set(line.itemId, (incoming.get(line.itemId) ?? 0) + line.qty);
+    }
+  }
+  for (const invoice of d.sales) {
+    if (invoice.date > asOf) continue;
+    for (const line of invoice.lineItems || []) {
+      const kept = line.qty - (line.returnedQty ?? 0);
+      if (line.itemId) outgoing.set(line.itemId, (outgoing.get(line.itemId) ?? 0) + kept);
+    }
+  }
   const items = d.items
     .filter((i) => i.active)
     .map((i) => {
-      let inQty = 0,
-        outQty = 0,
-        adjustQty = 0;
-      // Stock corrections are their own entries; each one moves the book by its signed delta.
-      for (const a of d.adjustments || []) if (a.itemId === i.id && a.date <= asOf) adjustQty += a.qtyDelta;
-      for (const b of d.purchases) if (b.date <= asOf) for (const l of b.lineItems || []) if (l.itemId === i.id) inQty += l.qty;
-      // Refunded quantities go back into stock, so only the kept quantity is out.
-      for (const x of d.sales) if (x.date <= asOf) for (const l of x.lineItems || []) if (l.itemId === i.id) outQty += l.qty - (l.returnedQty ?? 0);
+      const inQty = incoming.get(i.id) ?? 0;
+      const outQty = outgoing.get(i.id) ?? 0;
+      const adjustQty = corrections.get(i.id) ?? 0;
       const book = i.openingStockQty + inQty - outQty + adjustQty;
       return {
         id: i.id,
@@ -563,7 +580,8 @@ export function stockReport(d: BizData, asOf: string) {
 
   // Counter (register) quantities, all time up to asOf, by item and unit.
   const counter: Record<string, { inQty: number; outQty: number; unit: string }> = {};
-  for (const e of d.register) {
+  const posted = postedEntries(d.register);
+  for (const e of posted) {
     if (e.date > asOf || !e.qty) continue;
     if (e.kind !== "SALE" && e.kind !== "SALE_RETURN" && e.kind !== "PURCHASE" && e.kind !== "FRESH_CRUSH") continue;
     const key = `${registerItemName(e)}|${e.unit || "kg"}`;
@@ -571,7 +589,7 @@ export function stockReport(d: BizData, asOf: string) {
     if (e.kind === "PURCHASE" || e.kind === "SALE_RETURN") c.inQty += e.qty;
     else c.outQty += e.qty;
   }
-  const fresh = freshCrushTotals(d.register.filter((e) => e.date <= asOf));
+  const fresh = freshCrushTotals(posted.filter((e) => e.date <= asOf));
   return {
     items,
     lowCount: items.filter((i) => i.low).length,
@@ -592,7 +610,7 @@ export function cashReport(d: BizData, s: DateSpan) {
   const counts = d.closings
     .filter((c) => inSpan(c.date, s) && (c as { source?: string | null }).source !== "register-stock")
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  const reg = postedEntries(d.register.filter((x) => inSpan(x.date, s)));
+  const reg = postedEntries(d.register).filter((x) => inSpan(x.date, s));
   let cashIn = 0,
     cashOut = 0,
     upiIn = 0,
@@ -657,7 +675,8 @@ export function udhaarReport(d: BizData, asOf: string) {
     if (date > p.last) p.last = date;
     return p;
   };
-  for (const e of d.register) {
+  const posted = postedEntries(d.register);
+  for (const e of posted) {
     if (e.date > asOf) continue;
     const name = (e.partyName || "").trim() || "(no name)";
     if (e.paymentMode === "CREDIT" && (e.kind === "SALE" || e.kind === "FRESH_CRUSH")) slot(name, e.date).given += e.amountInr;
@@ -687,7 +706,7 @@ export function udhaarReport(d: BizData, asOf: string) {
   return {
     rows,
     outstanding: r2(rows.reduce((a, r) => a + Math.max(0, r.balance), 0)),
-    creditInvoices: creditInvoiceStatus(d, asOf),
+    creditInvoices: creditInvoiceStatus({ ...d, register: posted }, asOf),
   };
 }
 
@@ -743,7 +762,7 @@ function creditInvoiceStatus(d: BizData, asOf: string) {
 // ---------------------------------------------------------------------------
 export function dayBook(d: BizData, s: DateSpan) {
   const rows: { at: string; date: string; source: string; type: string; party: string; detail: string; mode: string; in: number; out: number }[] = [];
-  for (const e of postedEntries(d.register.filter((x) => inSpan(x.date, s)))) {
+  for (const e of postedEntries(d.register).filter((x) => inSpan(x.date, s))) {
     const side = KIND_SIDE[e.kind];
     rows.push({
       at: e.createdAt,
@@ -844,7 +863,7 @@ const productLabel = (k: string) => STOCK_PRODUCTS.find((p) => p.key === k)?.lab
 export function stockTallyReport(d: BizData, s: DateSpan) {
   const withStock = d.closings
     .filter((c) => c.stock && Object.keys(c.stock).length)
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   const rows = withStock
     .filter((c) => inSpan(c.date, s))
     .flatMap((c) =>

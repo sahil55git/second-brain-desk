@@ -1,3 +1,4 @@
+import { avgSellRate, PRODUCTS, runOut } from "../insights";
 import { describe, expect, it } from "vitest";
 import {
   attentionList,
@@ -169,5 +170,87 @@ describe("stock tally report", () => {
     expect(t.flaggedCount).toBe(1);
     expect(t.latest?.rows.find((r) => r.product === "Sunflower")).toMatchObject({ gap: 1, flagged: true });
     expect(attentionList(d, "2026-10-04", NOW).some((a) => a.area === "Stock tally" && a.message.startsWith("Sunflower"))).toBe(true);
+  });
+});
+
+describe("counter and stock reconciliation", () => {
+  const today = SPAN.to;
+  const karadi = PRODUCTS.find(p => p.key === "karadi")!;
+  const desk = (...register: RegisterRow[]): BizData => ({
+    sales: [], purchases: [], expenses: [], register, jobWork: [], mfg: [], closings: [], items: [],
+  });
+  const sale = reg({ item: "karadi", qty: 50, unit: "kg", amountInr: 10000, partyName: "A" });
+
+  it("resolves a pending split before filtering by date or payment mode", () => {
+    const d = desk(
+      { ...sale, id: "2", paymentMode: "CREDIT", details: { split: { id: "b", i: 2, n: 2 } } },
+      { ...sale, date: "2026-09-30", details: { split: { id: "b", i: 1, n: 2 }, track: { payPending: true } } },
+    );
+    expect(salesReport(d, SPAN).total).toBe(0);
+    expect(cashReport(d, SPAN).creditGiven).toBe(0);
+    expect(udhaarReport(d, today).outstanding).toBe(0);
+    expect(stockReport(d, today).counter).toEqual([]);
+    expect(avgSellRate(d, karadi, today).rate).toBeNull();
+  });
+
+  it("posts cash only after confirmation and keeps a paid held bill", () => {
+    const track = { handover: "HELD", cashWait: true, cashOk: { at: "" } };
+    const d = desk({ ...sale, details: { track } });
+    expect(salesReport(d, SPAN).total).toBe(0);
+    expect(stockReport(d, today).counter).toEqual([]);
+    track.cashOk.at = "2026-10-04T08:00:00Z";
+    expect(salesReport(d, SPAN).total).toBe(10000);
+    expect(cashReport(d, SPAN).cashIn).toBe(10000);
+    expect(stockReport(d, today).counter[0].outQty).toBe(50);
+  });
+
+  it("counts split quantities once and treats collections separately from sales", () => {
+    const d = desk(
+      { ...sale, amountInr: 6000, rateInr: 200, details: { split: { id: "s", i: 1, n: 2 } } },
+      { ...sale, id: "2", paymentMode: "CREDIT", amountInr: 4000, qty: null, details: { split: { id: "s", i: 2, n: 2 } } },
+    );
+    expect(cashReport(d, SPAN)).toMatchObject({ cashIn: 6000, creditGiven: 4000 });
+    expect(udhaarReport(d, today).outstanding).toBe(4000);
+    d.register.push(reg({ kind: "UDHAAR_IN", amountInr: 4000, partyName: "A" }));
+    expect(udhaarReport(d, today).outstanding).toBe(0);
+    expect(salesReport(d, SPAN).total).toBe(10000);
+    expect(stockReport(d, today).counter[0].outQty).toBe(50);
+    expect(avgSellRate(d, karadi, today)).toEqual({ rate: 200, qty: 50 });
+  });
+
+  it("reconciles a credit return with stock and the party balance", () => {
+    const d = desk({ ...sale, paymentMode: "CREDIT" },
+      { ...sale, id: "return", kind: "SALE_RETURN", paymentMode: "CREDIT", qty: 5, amountInr: 1000 });
+    expect(salesReport(d, SPAN).total).toBe(9000);
+    expect(udhaarReport(d, today).outstanding).toBe(9000);
+    expect(stockReport(d, today).counter[0]).toMatchObject({ inQty: 5, outQty: 50 });
+  });
+
+  it("never estimates kilograms from litres, tins, unknown units or future sales", () => {
+    const d = desk(...["ltr", "tin", null].map(unit => ({ ...sale, unit })),
+      { ...sale, date: "2026-10-05" });
+    expect(avgSellRate(d, karadi, today).rate).toBeNull();
+    d.register.push({ ...sale, qty: 14, amountInr: 2800 });
+    expect(avgSellRate(d, karadi, today)).toEqual({ rate: 200, qty: 14 });
+    expect(runOut(d, today).find(p => p.key === "karadi")?.perDay).toBe(1);
+  });
+
+  it("keeps late entries for older dates from replacing the current count", () => {
+    const d = base();
+    const count = d.closings[0];
+    count.stock = { k2: { today: 50, yesterday: 60, yesterdaySource: "auto" } };
+    d.closings.push({ ...count, date: "2026-10-03", createdAt: "2026-10-05T06:00:00Z" });
+    expect(stockTallyReport(d, SPAN).latest?.date).toBe(today);
+    expect(stockReport(d, today).physicalDate).toBe(today);
+  });
+
+  it("applies a correction and its reversal only from their respective dates", () => {
+    const d = base();
+    d.adjustments = [
+      { id: "a", itemId: "i1", date: today, bookQty: 9, actualQty: 8, qtyDelta: -1, reason: "BREAKAGE", note: null, reversesId: null },
+      { id: "b", itemId: "i1", date: "2026-10-05", bookQty: 8, actualQty: 9, qtyDelta: 1, reason: "REVERSAL", note: null, reversesId: "a" },
+    ];
+    expect(stockReport(d, today).items[0].book).toBe(8);
+    expect(stockReport(d, "2026-10-05").items[0].book).toBe(9);
   });
 });
