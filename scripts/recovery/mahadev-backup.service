@@ -1,0 +1,9 @@
+[Unit]
+Description=Mahadev encrypted PostgreSQL backup
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/mahadev/backup.env
+ExecStart=/bin/bash %h/.local/lib/mahadev/desk-backup.sh backup
+UMask=0077
+NoNewPrivileges=yes
