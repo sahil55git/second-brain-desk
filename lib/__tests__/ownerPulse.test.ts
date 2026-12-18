@@ -5,6 +5,7 @@ import { NextRequest } from "next/server";
 import { POST } from "@/app/api/reports/brief/route";
 const mock = vi.hoisted(() => ({
   owner: true,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   ai: vi.fn(async (_s: string, _q: string) => ({ ok: true, text: "ok" })),
 }));
 vi.mock("@/lib/registerServer", () => ({

@@ -44,6 +44,7 @@ export const QUICK_LINKS: QuickLink[] = [
   { id: "barrels", icon: "🛢️", title: "Barrel receiving", kn: "ಬ್ಯಾರಲ್ ಸ್ವೀಕಾರ", desc: "Label, weigh full & empty, check the oil", href: "/barrels", group: "entry" },
   { id: "attendance", icon: "🕘", title: "Attendance", kn: "ಹಾಜರಿ", desc: "Present / half / absent, check-in selfie and place", href: "/attendance", group: "entry" },
   { id: "godown", icon: "🏚️", title: "Seed godown", kn: "ಗೋದಾಮು", desc: "Bags in / out by stack, moisture, oldest first", href: "/godown", group: "mfg" },
+  { id: "floorplan", icon: "🗺️", title: "Floor plan", kn: "ನಕ್ಷೆ", desc: "Godown, mill and shop layout; stacks and tanks live from the app", href: "/floor-plan", group: "mfg" },
   { id: "packing", icon: "🏷️", title: "Packing material", kn: "ಪ್ಯಾಕಿಂಗ್", desc: "Bottles, caps, labels; packed today; cost per SKU", href: "/packing", group: "mfg" },
   { id: "dip", icon: "📏", title: "Tank dipstick", kn: "ಡಿಪ್", desc: "Dip in cm → kg", href: "/dip", group: "tally" },
   { id: "cyclecount", icon: "🔁", title: "Cycle count", kn: "ಎಣಿಕೆ", desc: "3 things to count today", href: "/count", group: "tally" },

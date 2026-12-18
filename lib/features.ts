@@ -46,7 +46,7 @@ export const FEATURES: Feature[] = [
   { key: "runOut", icon: "📦", title: "Stock run-out", desc: "Days left per product and what to buy", group: "stock", tabs: ["stock"] },
   { key: "purchaseOrders", icon: "🧾", title: "Purchase orders & supplier scores", desc: "Orders that fill from purchases; supplier 0–100 score", group: "stock", tabs: ["orders"] },
   { key: "smartReorder", icon: "🛒", title: "Smart reorder", desc: "Draft purchase orders from forecast and stock", group: "stock", tabs: ["reorder"] },
-  { key: "godown", icon: "🏚️", title: "Seed godown", desc: "Bags by stack, moisture loss, oldest-first (FIFO) alerts", group: "stock", paths: ["/godown"], links: ["godown"], tabs: ["godown"] },
+  { key: "godown", icon: "🏚️", title: "Seed godown", desc: "Bags by stack, moisture loss, oldest-first (FIFO) alerts", group: "stock", paths: ["/godown", "/floor-plan"], links: ["godown", "floorplan"], tabs: ["godown"] },
   { key: "contracts", icon: "🤝", title: "Contracts & forward buys", desc: "Booked quantity, rate, delivery due and balance per supplier", group: "stock", tabs: ["contracts"] },
   { key: "packing", icon: "🏷️", title: "Packing material & BOM", desc: "Bottles, caps, labels, cartons, tins; cost per SKU; auto-deduct", group: "stock", paths: ["/packing"], links: ["packing"] },
   { key: "dipstick", icon: "📏", title: "Tank dipstick", desc: "Dip in cm → kg using each tank's chart", group: "stock", paths: ["/dip"], links: ["dip"] },

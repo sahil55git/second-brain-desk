@@ -8,7 +8,8 @@ import { checkTransfer } from "@/lib/millTransfer";
 
 export const dynamic = "force-dynamic";
 const STAFF_KINDS = ["godown_in", "godown_out", "godown_check", "pack_move", "pack_run", "spare_move", "settle", "dip_read", "cycle_count", "photo_read", "mill_transfer"];
-const OWNER_KINDS = ["contract", "pack_item", "pack_bom", "spare", "maint_plan", "dip_chart", "rule", "rule_fired"];
+// floor_layout: the Floor plan (Layout Studio) — everyone signed in can look, only the owner saves it
+const OWNER_KINDS = ["contract", "pack_item", "pack_bom", "spare", "maint_plan", "dip_chart", "rule", "rule_fired", "floor_layout"];
 const ALL = STAFF_KINDS.concat(OWNER_KINDS);
 const json = (v: unknown) => JSON.parse(JSON.stringify(v ?? {}));
 
