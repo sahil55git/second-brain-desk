@@ -13,7 +13,7 @@ export type AuditEntity =
   | "JobWorkIntake"
   | "JobWorkDayOutput"
   | "DailyClosing"
-  | "RegisterEntry" | "StaffAccess" | "CounterControls" | "OwnerReview" | "GstDoc" | "GstPeriod" | "GstPurchaseInfo";
+  | "RegisterEntry" | "StaffAccess" | "CounterControls" | "OwnerReview" | "GstDoc" | "GstPeriod" | "GstPurchaseInfo" | "StockCount";
 
 export interface AuditUser {
   name: string;

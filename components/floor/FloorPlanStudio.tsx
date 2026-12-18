@@ -9,6 +9,7 @@ import { Component, createRef, type CSSProperties, type PointerEvent as RPE } fr
 import { useSession } from "next-auth/react";
 import { businessDate } from "@/lib/register";
 import { godownStacks, type OpsRec } from "@/lib/stockOps";
+import { COUNT_KIND, cleanCount, countCsv, countLines, countSummary, lineDiff, setCounted, varianceHistory, type CountData, type CountRec, type PlanThing } from "@/lib/stockCount";
 import {
   FLOOR_KIND, FLOOR_REF, ITEM_COLOURS, OILS, SUBS, UNITS, addRowAfter, applyLive, cleanStudio, copyRow, deleteLine, deleteRow,
   describeGodownRec, fillLines, fix, insertLine, lineH, lot, lotCap, moveRow, rowCap, setLineHeight, setRow, starter, starterStudio, withRows, zone,
@@ -30,16 +31,18 @@ interface S {
   newOpen: boolean; nl: { name: string; tpl: StarterKind; size: number }; ni: NI | null; mv: { to: string | null; n: number };
   fly: { x: number; y: number; n: number; c: string } | null; last: string | null; n: number; live: boolean; flash: Record<string, boolean> | null;
   synced: string; log: Log[]; save: "idle" | "unsaved" | "saving" | "saved" | "error"; loaded: boolean; stacks: StackFig[]; tanks: TankFig[]; boxW: number;
+  count: CountRec | null; cSel: string | null; counts: CountRec[]; report: boolean; repSel: string | null; approving: boolean; adjKeys: string[]; planKeys: string[]; approveNote: string; cMsg: string | null;
 }
 
 export default function FloorPlanStudio() {
   const { data: session, status } = useSession();
   const isOwner = (session?.user as { role?: string } | undefined)?.role === "OWNER";
   if (status === "loading") return <div className="fp-wait">Loading floor plan…</div>;
-  return <StudioScreen isOwner={isOwner} />;
+  return <StudioScreen isOwner={isOwner} me={session?.user?.name || "staff"} />;
 }
 
-class StudioScreen extends Component<{ isOwner: boolean }, S> {
+class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
+  cSaveT: ReturnType<typeof setTimeout> | null = null;
   hist: string[] = [];
   roomRef = createRef<HTMLDivElement>();
   boxRef = createRef<HTMLDivElement>();
@@ -52,18 +55,20 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
   ro: ResizeObserver | null = null;
   firstLive = true;
 
-  constructor(p: { isOwner: boolean }) {
+  constructor(p: { isOwner: boolean; me: string }) {
     super(p);
     this.state = {
       studio: starterStudio(), cur: "g", sel: null, ed: null, snap: true, nums: true, view: "item", lockAll: !p.isOwner, q: "",
       newOpen: false, nl: { name: "New layout", tpl: "blank", size: 1 }, ni: null, mv: { to: null, n: 5 }, fly: null, last: null, n: 100,
       live: true, flash: null, synced: "", log: [], save: "idle", loaded: false, stacks: [], tanks: [], boxW: 960,
+      count: null, cSel: null, counts: [], report: false, repSel: null, approving: false, adjKeys: [], planKeys: [], approveNote: "", cMsg: null,
     };
   }
 
   // ------------------------------------------------------------------ data
   componentDidMount() {
     void this.load();
+    void this.loadCounts();
     this.liveT = setInterval(() => { if (this.state.live && document.visibilityState === "visible") void this.pullLive(); }, LIVE_MS);
     if (typeof ResizeObserver !== "undefined" && this.boxRef.current) {
       this.ro = new ResizeObserver((e) => { const w = Math.round(e[0].contentRect.width); if (w && Math.abs(w - this.state.boxW) > 4) this.setState({ boxW: w }); });
@@ -73,10 +78,126 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
   componentWillUnmount() {
     if (this.liveT) clearInterval(this.liveT);
     if (this.saveT) clearTimeout(this.saveT);
+    if (this.cSaveT) clearTimeout(this.cSaveT);
     if (this.flT) clearTimeout(this.flT);
     this.timers.forEach(clearTimeout);
     this.ro?.disconnect();
   }
+
+  // ------------------------------------------------------------------ physical count
+  async loadCounts() {
+    try {
+      const r = await fetch(`/api/ops-records?kinds=${COUNT_KIND}`);
+      const j = await r.json();
+      const counts: CountRec[] = ((j.data || []) as OpsRec[]).map((x) => ({ id: x.id, date: x.date, status: x.status, data: cleanCount(x.data) })).filter((x): x is CountRec => !!x.data).reverse();
+      this.setState({ counts });
+      return counts;
+    } catch { return this.state.counts; }
+  }
+  planThings(pl: Place): PlanThing[] {
+    const IT = this.state.studio.items;
+    const out: PlanThing[] = [];
+    for (const f of pl.floors) for (const o of f.objs) {
+      if (o.kind === "lot") out.push({ id: o.id, name: o.name, kind: "lot", floor: f.name, item: IT[o.item]?.n || "", unit: IT[o.item]?.unit || "bags", kgEach: parseFloat(o.kgPer) || 0, stack: o.stack || null, now: o.now });
+      else if (o.kind === "fix" && SUBS[o.sub]?.tank) out.push({ id: o.id, name: o.name || SUBS[o.sub].n, kind: "fix", floor: f.name, isTank: true, item: OILS[o.oil || 0]?.[0] || "Oil", tankKey: o.tank || null, level: o.level });
+    }
+    return out;
+  }
+  async startCount() {
+    const pl = this.state.studio.places.find((x) => x.id === this.state.cur)!;
+    const open = this.state.counts.find((c) => c.status !== "approved" && c.data.placeId === pl.id);
+    if (open) { this.setState({ count: open, cSel: null, sel: null, ed: null, report: false }); return; }
+    await this.pullLive();
+    const lines = countLines(this.planThings(pl), this.state.stacks.length || this.state.studio.places.some((p) => p.floors.some((f) => f.objs.some((o) => o.kind === "lot" && o.stack))) ? this.state.stacks.map((x) => ({ stack: x.stack, bagsLeft: x.bagsLeft })) : null);
+    if (!lines.length) { this.setState({ cMsg: "Nothing to count here: add stacks or tanks first." }); return; }
+    const data: CountData = { place: pl.name, placeId: pl.id, startedBy: this.props.me, startedAt: new Date().toISOString(), lines };
+    try {
+      const r = await fetch("/api/ops-records", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: COUNT_KIND, ref: pl.id, date: businessDate(Date.now()), status: "counting", data }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "Could not start the count.");
+      const rec: CountRec = { id: j.data.id, date: j.data.date, status: "counting", data };
+      this.setState((s) => ({ count: rec, counts: [rec, ...s.counts], cSel: null, sel: null, ed: null, report: false, cMsg: null }));
+      this.note(`Count started: ${pl.name}`);
+    } catch (e) { this.setState({ cMsg: e instanceof Error ? e.message : "Could not start the count." }); }
+  }
+  setCountLine(key: string, counted: number | null, note?: string) {
+    const c = this.state.count;
+    if (!c || c.status === "approved") return;
+    const data = { ...c.data, lines: setCounted(c.data.lines, key, counted, this.props.me, new Date().toISOString(), note) };
+    const rec = { ...c, data };
+    this.setState((s) => ({ count: rec, counts: s.counts.map((x) => (x.id === rec.id ? rec : x)) }));
+    this.queueCountSave();
+  }
+  queueCountSave(status?: string) {
+    if (this.cSaveT) clearTimeout(this.cSaveT);
+    this.cSaveT = setTimeout(() => void this.saveCount(status), status ? 0 : 800);
+  }
+  async saveCount(status?: string) {
+    const c = this.state.count;
+    if (!c) return;
+    const r = await fetch("/api/ops-records", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, data: c.data, ...(status ? { status } : {}) }) }).catch(() => null);
+    this.setState({ cMsg: r && r.ok ? null : "Count not saved — check the connection; it saves again on the next change." });
+  }
+  submitCount() {
+    const c = this.state.count;
+    if (!c) return;
+    const rec = { ...c, status: "submitted", data: { ...c.data, submittedBy: this.props.me, submittedAt: new Date().toISOString() } };
+    this.setState((s) => ({ count: rec, counts: s.counts.map((x) => (x.id === rec.id ? rec : x)) }), () => this.queueCountSave("submitted"));
+    this.note(`Count sent to the owner: ${c.data.place}`);
+  }
+  openApprove() {
+    const c = this.state.count;
+    if (!c) return;
+    const adjKeys = c.data.lines.filter((l) => l.kind === "stack" && (lineDiff(l).diff || 0) !== 0).map((l) => l.key);
+    const planKeys = c.data.lines.filter((l) => l.kind === "typed" && (lineDiff(l).diff || 0) !== 0).map((l) => l.key);
+    this.setState({ approving: true, adjKeys, planKeys, approveNote: "" });
+  }
+  async approve() {
+    const c = this.state.count;
+    if (!c) return;
+    if (this.cSaveT) { clearTimeout(this.cSaveT); await this.saveCount(); }
+    this.setState({ cMsg: "Approving…" });
+    const r = await fetch("/api/stock-count/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, adjust: this.state.adjKeys, note: this.state.approveNote }) }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) { this.setState({ cMsg: j.error || "Could not approve — check the connection." }); return; }
+    // typed (unlinked) stacks: the plan takes the counted figure when the owner chose it
+    const plan = new Map(c.data.lines.filter((l) => this.state.planKeys.includes(l.key) && l.counted != null).map((l) => [l.key, Math.round(l.counted!)]));
+    if (plan.size) {
+      this.snapHist();
+      this.setState((s) => ({ studio: { ...s.studio, places: s.studio.places.map((p) => (p.id !== c.data.placeId ? p : { ...p, floors: p.floors.map((f) => ({ ...f, objs: f.objs.map((o) => (o.kind === "lot" && plan.has(o.id) ? { ...o, now: plan.get(o.id)! } : o)) })) })) } }));
+      this.queueSave();
+    }
+    const n = (j.adjustments || []).length;
+    this.note(`Count approved: ${c.data.place} · ${n} godown correction(s)${plan.size ? ` · ${plan.size} plan stack(s) updated` : ""}`);
+    await this.loadCounts();
+    this.setState({ count: null, approving: false, cSel: null, cMsg: null, report: true, repSel: c.id });
+    void this.pullLive();
+  }
+  async deleteCount(id: string) {
+    if (!window.confirm("Delete this count? It has not been approved, so stock is not affected.")) return;
+    const r = await fetch(`/api/ops-records?id=${id}`, { method: "DELETE" }).catch(() => null);
+    if (!r || !r.ok) { this.setState({ cMsg: "Only the owner can delete a count." }); return; }
+    this.setState((s) => ({ count: s.count?.id === id ? null : s.count, counts: s.counts.filter((x) => x.id !== id) }));
+  }
+  downloadCsv(c: CountRec) {
+    const blob = new Blob([countCsv(c.data, c.status)], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `stock-count-${c.data.place.replace(/[^\w]+/g, "-")}-${c.date}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  printCount(c: CountRec) {
+    const sum = countSummary(c.data.lines);
+    const esc = (v: unknown) => String(v ?? "").replace(/[&<>]/g, (x) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[x]!);
+    const adj = new Map((c.data.adjustments || []).map((a) => [a.key, a]));
+    const rows = c.data.lines.map((l) => { const d = lineDiff(l), a = adj.get(l.key); return `<tr class="${d.flag ? "f" : ""}"><td>${esc(l.floor)}</td><td>${esc(l.name)}</td><td>${esc(l.item)}</td><td class="n">${l.system ?? "–"}</td><td class="n">${l.counted ?? "not counted"}</td><td class="n">${d.diff ?? ""}</td><td class="n">${d.kg ?? ""}</td><td>${d.flag ? "CHECK" : ""}</td><td>${a ? `${a.kind === "godown_in" ? "+" : "−"}${a.bags}` : ""}</td><td>${esc(l.by)}</td><td>${esc(l.note)}</td></tr>`; }).join("");
+    const w = window.open("", "_blank");
+    if (!w) return;
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Stock count ${esc(c.data.place)} ${esc(c.date)}</title><style>body{font:12px system-ui,sans-serif;margin:16px}h1{font-size:18px;margin:0 0 4px}table{border-collapse:collapse;width:100%;margin-top:10px}td,th{border:1px solid #ccc;padding:4px 6px;text-align:left}.n{text-align:right}tr.f td{background:#fdecea}</style></head><body><h1>Stock count · ${esc(c.data.place)} · ${esc(c.date)}</h1><div>Status: ${esc(c.status)} · started by ${esc(c.data.startedBy)}${c.data.approvedBy ? ` · approved by ${esc(c.data.approvedBy)}` : ""} · counted ${sum.counted}/${sum.lines} · short ${sum.short} · over ${sum.over} · net ${sum.netKg} kg · flagged ${sum.flagged}</div><table><thead><tr><th>Floor</th><th>Stack / tank</th><th>Item</th><th>System</th><th>Counted</th><th>Diff</th><th>Diff kg</th><th></th><th>Corrected</th><th>By</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table><p>Signature: ____________________</p><script>window.print()</script></body></html>`);
+    w.document.close();
+  }
+
   async load() {
     try {
       const r = await fetch(`/api/ops-records?kinds=${FLOOR_KIND}`);
@@ -188,6 +309,7 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
   canEdit(o?: Obj) { return this.props.isOwner && !this.state.lockAll && !(o && o.locked); }
 
   drag(o: Obj, e: RPE, mode: "move" | "size") {
+    if (this.state.count) { if (o.kind === "lot" || (o.kind === "fix" && SUBS[o.sub]?.tank)) this.setState({ cSel: o.id }); return; }
     this.setState((s) => ({ sel: o.id, newOpen: false, ed: s.ed && s.ed.lot === o.id ? s.ed : null }));
     if (!this.canEdit(o)) return;
     e.stopPropagation();
@@ -206,6 +328,7 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
   }
   rowDrag(o: LotObj, i: number, e: RPE) {
+    if (this.state.count) { this.setState({ cSel: o.id }); return; }
     this.setState({ sel: o.id, ed: { lot: o.id, row: i, line: 0 } });
     if (!this.canEdit(o)) return;
     e.stopPropagation();
@@ -265,11 +388,20 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
     const edScale = Math.min(1.35, 1 / zoom);
     const cur = (o: Obj) => (this.canEdit(o) ? "grab" : "default");
 
+    const cLine = new Map((s.count?.data.lines || []).map((l) => [l.key, l]));
+    const badge = (o: Obj) => {
+      const l = cLine.get(o.id);
+      if (!l) return null;
+      const d = lineDiff(l);
+      const [bg, txt] = d.state === "todo" ? ["#8B8574", "?"] : d.state === "match" ? ["#2E8A47", "✓"] : d.state === "nosystem" ? ["#2D5A8C", `${l.counted}`] : [d.state === "short" ? "#B42318" : "#B4610F", `${d.diff! > 0 ? "+" : ""}${d.diff}`];
+      return <button className={`fp-cbadge ${s.cSel === o.id ? "on" : ""}`} aria-label={`Count ${o.name}`} onClick={() => this.setState({ cSel: o.id })} style={{ background: bg }}>{txt}</button>;
+    };
     const renderObj = (o: Obj) => {
       const sel = s.sel === o.id;
       const match = !q || `${o.name} ${o.kind === "lot" ? IT[o.item]?.n || "" : ""}`.toLowerCase().includes(q);
       const cls = o.id === s.last ? "fp-drop" : s.flash?.[o.id] ? "fp-flash" : "";
-      const wrap: CSSProperties = { position: "absolute", left: o.x, top: o.y, opacity: match ? 1 : 0.25 };
+      const countable = !s.count || cLine.has(o.id);
+      const wrap: CSSProperties = { position: "absolute", left: o.x, top: o.y, opacity: !match ? 0.25 : countable ? 1 : 0.45 };
       const handle = sel && o.kind !== "lot" && this.canEdit(o) && <button className="fp-handle" aria-label="Resize" style={{ left: o.w - 10, top: o.h - 10 }} onPointerDown={(e) => this.drag(o, e, "size")} />;
       if (o.kind === "zone") {
         const z = ZC[o.zc] || ZC[0];
@@ -302,6 +434,7 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
               {S.mach && o.run && <span className="fp-drip" />}
             </button>
             {handle}
+            {badge(o)}
           </div>
         );
       }
@@ -325,7 +458,7 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
                       const al = Math.round(a * 255).toString(16).padStart(2, "0");
                       const custom = r.hs[String(i)] != null, on = ed && ed.lot === o.id && ed.row === ri && ed.line === i;
                       return (
-                        <button key={i} className="fp-tile" aria-label={`${o.name} row ${ri + 1} line ${i + 1}, ${hh} of ${H} high`} onClick={() => this.setState({ sel: o.id, ed: { lot: o.id, row: ri, line: i }, newOpen: false })}
+                        <button key={i} className="fp-tile" aria-label={`${o.name} row ${ri + 1} line ${i + 1}, ${hh} of ${H} high`} onClick={() => (s.count ? this.setState({ cSel: o.id }) : this.setState({ sel: o.id, ed: { lot: o.id, row: ri, line: i }, newOpen: false }))}
                           style={{ width: o.orient === "h" ? T : T * r.d, height: o.orient === "h" ? T * r.d : T, background: hh ? col + al : "transparent", border: hh ? (custom ? "1.5px solid #1E241F" : "none") : "1.5px dashed #A89F8A", color: (s.view === "full" || darkC) && a > 0.7 ? "#FFFFFF" : "#1E241F", outline: on ? "2px solid #B4610F" : "none", outlineOffset: 1 }}>
                           {s.nums ? (hh ? hh : custom ? `·${H}` : "") : ""}
                         </button>
@@ -336,6 +469,7 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
               })}
             </span>
           </div>
+          {badge(o)}
         </div>
       );
     };
@@ -426,6 +560,8 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
           <button className="fp-b" onClick={() => { this.setState({ live: !s.live }); if (!s.live) void this.pullLive(); }} style={{ background: s.live ? "#E9F2EB" : "#FFFFFF", borderColor: s.live ? "#2E6B3E" : "#C9C0AC", display: "flex", alignItems: "center", gap: 6 }}>
             <span className={s.live ? "fp-live" : ""} style={{ width: 8, height: 8, borderRadius: "50%", background: s.live ? "#2E8A47" : "#A89F8A" }} />Live from app: {s.live ? "on" : "off"}
           </button>
+          {!s.count && <button className="fp-b" style={{ background: "#FFF6EA", borderColor: "#B4610F", fontWeight: 700 }} onClick={() => void this.startCount()}>📋 {s.counts.some((c) => c.status !== "approved" && c.data.placeId === p.id) ? "Continue count" : "Count stock"}</button>}
+          <button className="fp-b" onClick={() => { this.setState({ report: !s.report }); if (!s.report) void this.loadCounts(); }} style={{ background: s.report ? "#E9F2EB" : "#FFFFFF" }}>📊 Counts &amp; reports</button>
           <span className="fp-muted" style={{ marginLeft: "auto" }}>{saveTxt}</span>
         </div>
 
@@ -464,7 +600,8 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
           </section>
 
           <aside className="fp-side">
-            {s.newOpen && owner && (
+            {s.count && this.countPanel()}
+            {!s.count && s.newOpen && owner && (
               <div className="fp-card" style={{ border: "2px solid #2E6B3E" }}>
                 <b style={{ fontSize: 16 }}>New layout</b>
                 <label className="fp-lbl">Name<input className="fp-in" value={s.nl.name} onChange={(e) => this.setState({ nl: { ...s.nl, name: e.target.value } })} /></label>
@@ -482,7 +619,7 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
               </div>
             )}
 
-            {!so && !s.newOpen && (
+            {!s.count && !so && !s.newOpen && (
               <div className="fp-card">
                 <div className="fp-cap">LAYOUT</div>
                 {owner ? (
@@ -505,10 +642,10 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
               </div>
             )}
 
-            {so && so.kind === "lot" && this.lotPanel(so)}
-            {so && so.kind !== "lot" && this.objPanel(so)}
+            {!s.count && so && so.kind === "lot" && this.lotPanel(so)}
+            {!s.count && so && so.kind !== "lot" && this.objPanel(so)}
 
-            {so && owner && (
+            {!s.count && so && owner && (
               <div className="fp-g3">
                 <button className="fp-b" onClick={() => this.add({ ...(JSON.parse(JSON.stringify(so)) as Obj), name: `${so.name} copy`, x: so.x + 30, y: so.y + 30, locked: false })}>Copy</button>
                 <button className="fp-b" onClick={() => this.upd(so.id, (o) => ({ locked: !o.locked }))}>{so.locked ? "Unlock" : "Lock"}</button>
@@ -529,8 +666,157 @@ class StudioScreen extends Component<{ isOwner: boolean }, S> {
             </div>
           </aside>
         </div>
+        {s.report && this.reportView()}
         <style>{CSS}</style>
       </div>
+    );
+  }
+
+
+  countPanel() {
+    const s = this.state, c = s.count!, owner = this.props.isOwner, sum = countSummary(c.data.lines);
+    const l = c.data.lines.find((x) => x.key === s.cSel) || null;
+    const locked = c.status === "approved" || (c.status === "submitted" && !owner);
+    const pl = s.studio.places.find((x) => x.id === c.data.placeId);
+    const obj = l && pl ? pl.floors.flatMap((f) => f.objs).find((o) => o.id === l.key) : null;
+    const full = obj && obj.kind === "lot" ? lotCap(obj) : null;
+    const d = l ? lineDiff(l) : null;
+    const col = (st: string) => (st === "match" ? "#1F4A2A" : st === "short" ? "#B42318" : st === "over" ? "#8A4A0B" : "#545850");
+    const statusTxt = c.status === "counting" ? "Counting" : c.status === "submitted" ? "Sent to the owner" : "Approved";
+    if (s.approving && owner) {
+      const diffs = c.data.lines.filter((x) => (lineDiff(x).diff || 0) !== 0 || lineDiff(x).state === "nosystem");
+      const tog = (k: "adjKeys" | "planKeys", key: string) => this.setState((st) => ({ [k]: st[k].includes(key) ? st[k].filter((x) => x !== key) : [...st[k], key] }) as Pick<S, "adjKeys" | "planKeys">);
+      return (
+        <div className="fp-card" style={{ border: "2px solid #B4610F" }}>
+          <b style={{ fontSize: 16 }}>Approve count · {c.data.place}</b>
+          <div className="fp-muted">{sum.counted} of {sum.lines} counted · {sum.short} short · {sum.over} over · net {sum.netKg} kg · {sum.flagged} to check{sum.counted < sum.lines ? ` · ${sum.lines - sum.counted} not counted (left as they are)` : ""}</div>
+          {!diffs.length && <div>Everything counted matches the system. Approving records the count; nothing is corrected.</div>}
+          {diffs.map((x) => {
+            const dd = lineDiff(x);
+            return (
+              <div key={x.key} className="fp-inner" style={{ gap: 4 }}>
+                <div className="fp-row" style={{ justifyContent: "space-between" }}><b>{x.name}</b><span style={{ color: col(dd.state), fontWeight: 700 }}>{dd.diff != null ? `${dd.diff > 0 ? "+" : ""}${dd.diff} ${x.unit} · ${dd.kg} kg${dd.flag ? " · CHECK" : ""}` : "no system figure"}</span></div>
+                <div className="fp-muted">System {x.system ?? "–"} · counted {x.counted} · by {x.by || "–"}{x.note ? ` · ${x.note}` : ""}</div>
+                {x.kind === "stack" && <label className="fp-row" style={{ fontSize: 13 }}><input type="checkbox" checked={s.adjKeys.includes(x.key)} onChange={() => tog("adjKeys", x.key)} /> Correct Seed godown stack {x.stack} to the count</label>}
+                {x.kind === "typed" && <label className="fp-row" style={{ fontSize: 13 }}><input type="checkbox" checked={s.planKeys.includes(x.key)} onChange={() => tog("planKeys", x.key)} /> Update the plan to the count</label>}
+                {x.kind === "tank" && <div className="fp-muted">Tank: recorded in this count only. Tank stock follows the daily closing count.</div>}
+              </div>
+            );
+          })}
+          <label className="fp-lbl">Reason / note (kept with the count)<input className="fp-in" value={s.approveNote} onChange={(e) => this.setState({ approveNote: e.target.value })} placeholder="e.g. torn bags, wrong stack entry" /></label>
+          <div className="fp-muted">A correction is worked out from the bags left at the moment you approve, so a bag moved after counting started is not undone. Each one is saved as a Seed godown IN / OUT marked “physical count”.</div>
+          <div className="fp-row"><button className="fp-b" style={{ flex: 1 }} onClick={() => this.setState({ approving: false })}>Back</button><button className="fp-go" style={{ flex: 2 }} onClick={() => void this.approve()}>Approve count</button></div>
+          {s.cMsg && <div className="fp-muted" style={{ color: "#B42318" }}>{s.cMsg}</div>}
+        </div>
+      );
+    }
+    return (
+      <div className="fp-card" style={{ border: "2px solid #B4610F" }}>
+        <div className="fp-row" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 16 }}>📋 Count · {c.data.place}</b><span className="fp-pillst">{statusTxt}</span></div>
+        <div className="fp-prog"><span style={{ width: `${sum.lines ? Math.round((100 * sum.counted) / sum.lines) : 0}%` }} /></div>
+        <div className="fp-muted">{sum.counted} of {sum.lines} counted · <b style={{ color: "#1F4A2A" }}>{sum.matched} match</b> · <b style={{ color: "#B42318" }}>{sum.short} short</b> · <b style={{ color: "#8A4A0B" }}>{sum.over} over</b> · net {sum.netKg} kg</div>
+        {!l && <div className="fp-inner">Tap a stack or tank on the floor (grey <b>?</b> = not counted yet), or pick one below.</div>}
+        {l && d && (
+          <div className="fp-inner" style={{ background: "#FFF6EA" }}>
+            <div className="fp-row" style={{ justifyContent: "space-between" }}><b>{l.name}</b><span className="fp-muted">{l.floor}</span></div>
+            <div className="fp-muted">{l.item} · {l.kind === "stack" ? `Seed godown stack ${l.stack}` : l.kind === "tank" ? (l.tankKey ? "tank, stock figure from the app" : "tank, level typed on the plan") : "typed on the plan"}</div>
+            <div className="fp-g2">
+              <div className="fp-cbox"><span>System</span><b>{l.system ?? "–"}</b><small>{l.unit}</small></div>
+              <div className="fp-cbox" style={{ borderColor: "#B4610F" }}><span>Counted</span><input aria-label={`Counted ${l.unit}`} className="fp-cin" inputMode="decimal" disabled={locked} value={l.counted ?? ""} onChange={(e) => this.setCountLine(l.key, e.target.value.trim() === "" ? null : Number(e.target.value) || 0)} placeholder="?" /><small>{l.unit}</small></div>
+            </div>
+            {!locked && (
+              <div className="fp-wrap">
+                <button className="fp-st" onClick={() => this.setCountLine(l.key, Math.max(0, (l.counted ?? l.system ?? 0) - (l.unit === "kg" ? 10 : 1)))}>−{l.unit === "kg" ? 10 : 1}</button>
+                <button className="fp-st" onClick={() => this.setCountLine(l.key, (l.counted ?? l.system ?? 0) + (l.unit === "kg" ? 10 : 1))}>+{l.unit === "kg" ? 10 : 1}</button>
+                {l.system != null && <button className="fp-b" style={{ height: 44 }} onClick={() => this.setCountLine(l.key, l.system)}>✓ Same as system</button>}
+                {full != null && <button className="fp-b" style={{ height: 44 }} onClick={() => this.setCountLine(l.key, full)}>Full as drawn ({full})</button>}
+                {l.counted != null && <button className="fp-b" style={{ height: 44 }} onClick={() => this.setCountLine(l.key, null)}>Clear</button>}
+              </div>
+            )}
+            {d.state !== "todo" && <div style={{ fontWeight: 700, color: col(d.state) }}>{d.state === "match" ? "Matches the system ✓" : d.state === "nosystem" ? "No system figure — the count is recorded" : `${d.diff! > 0 ? "+" : ""}${d.diff} ${l.unit} · ${d.kg} kg${d.pct != null ? ` · ${d.pct}%` : ""}${d.flag ? " · CHECK" : ""}`}</div>}
+            <label className="fp-lbl">Note<input className="fp-in" disabled={locked} value={l.note} onChange={(e) => this.setCountLine(l.key, l.counted, e.target.value)} placeholder="e.g. 2 torn bags, wet bags" /></label>
+            {l.by && <div className="fp-muted">Counted by {l.by}{l.at ? ` · ${new Date(l.at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : ""}</div>}
+          </div>
+        )}
+        <div className="fp-clist">
+          {c.data.lines.map((x) => {
+            const dd = lineDiff(x);
+            return (
+              <button key={x.key} className="fp-cl" onClick={() => this.setState({ cSel: x.key })} style={{ background: s.cSel === x.key ? "#FFF6EA" : "#FFFFFF" }}>
+                <span style={{ flex: 1, textAlign: "left" }}>{x.name}<small> · {x.floor}</small></span>
+                <span className="fp-muted">{x.system ?? "–"} → {x.counted ?? "?"}</span>
+                <b style={{ width: 64, textAlign: "right", color: col(dd.state) }}>{dd.state === "todo" ? "?" : dd.state === "match" ? "✓" : dd.diff != null ? `${dd.diff > 0 ? "+" : ""}${dd.diff}` : "•"}{dd.flag ? " !" : ""}</b>
+              </button>
+            );
+          })}
+        </div>
+        {s.cMsg && <div className="fp-muted" style={{ color: "#B42318" }}>{s.cMsg}</div>}
+        <div className="fp-g2">
+          {c.status === "counting" && <button className="fp-go" onClick={() => this.submitCount()} disabled={!sum.counted}>Send to owner</button>}
+          {owner && c.status !== "approved" && <button className="fp-go orange" style={{ height: 44 }} onClick={() => this.openApprove()} disabled={!sum.counted}>Approve…</button>}
+          <button className="fp-b" onClick={() => this.setState({ count: null, cSel: null })}>Close (keeps the count)</button>
+          {owner && c.status !== "approved" && <button className="fp-b red" onClick={() => void this.deleteCount(c.id)}>Delete count</button>}
+        </div>
+        <div className="fp-muted">Started by {c.data.startedBy} · {c.date}. Counts save as you go; anyone can continue on another phone.</div>
+      </div>
+    );
+  }
+
+  reportView() {
+    const s = this.state, owner = this.props.isOwner;
+    const sel = s.counts.find((c) => c.id === s.repSel) || null;
+    const hist = varianceHistory(s.counts.filter((c) => c.status === "approved")).filter((h) => h.totalKg !== 0).slice(0, 12);
+    const st = (x: string) => (x === "approved" ? "Approved" : x === "submitted" ? "Waiting for owner" : "Counting");
+    return (
+      <section className="fp-card fp-report">
+        <div className="fp-row" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 18 }}>📊 Stock counts &amp; reports</b><button className="fp-b xs" onClick={() => this.setState({ report: false })}>Close</button></div>
+        {!s.counts.length && <div className="fp-muted">No counts yet. Press “📋 Count stock” to start one on the layout you are looking at.</div>}
+        {!!s.counts.length && (
+          <div className="fp-scroll"><table className="fp-t">
+            <thead><tr><th scope="col">Date</th><th scope="col">Place</th><th scope="col">Status</th><th scope="col">Counted</th><th scope="col">Short</th><th scope="col">Over</th><th scope="col">Net kg</th><th scope="col">To check</th><th scope="col">Godown corrections</th><th scope="col">Counted by</th><th scope="col">Approved by</th></tr></thead>
+            <tbody>{s.counts.map((c) => { const m = countSummary(c.data.lines); return (
+              <tr key={c.id} onClick={() => this.setState({ repSel: c.id })} style={{ cursor: "pointer", background: s.repSel === c.id ? "#FFF6EA" : undefined }}>
+                <td>{c.date}</td><th scope="row">{c.data.place}</th><td>{st(c.status)}</td><td>{m.counted}/{m.lines}</td><td style={{ color: "#B42318" }}>{m.short}</td><td style={{ color: "#8A4A0B" }}>{m.over}</td><td style={{ fontWeight: 700, color: m.netKg < 0 ? "#B42318" : m.netKg > 0 ? "#8A4A0B" : "#1F4A2A" }}>{m.netKg}</td><td>{m.flagged || ""}</td><td>{(c.data.adjustments || []).length || ""}</td><td>{Array.from(new Set(c.data.lines.map((l) => l.by).filter(Boolean))).join(", ") || c.data.startedBy}</td><td>{c.data.approvedBy || ""}</td>
+              </tr>); })}</tbody>
+          </table></div>
+        )}
+        {sel && (() => {
+          const m = countSummary(sel.data.lines), adj = new Map((sel.data.adjustments || []).map((a) => [a.key, a]));
+          return (
+            <div className="fp-inner" style={{ background: "#FFFFFF", border: "1px solid #D9D1BF" }}>
+              <div className="fp-row" style={{ flexWrap: "wrap", justifyContent: "space-between" }}>
+                <b>{sel.data.place} · {sel.date} · {st(sel.status)}</b>
+                <span className="fp-row">
+                  <button className="fp-b xs" onClick={() => this.downloadCsv(sel)}>⬇ CSV</button>
+                  <button className="fp-b xs" onClick={() => this.printCount(sel)}>🖨 Print / PDF</button>
+                  {sel.status !== "approved" && <button className="fp-b xs" onClick={() => this.setState({ count: sel, cur: sel.data.placeId, report: false, cSel: null })}>Open count</button>}
+                  {owner && sel.status !== "approved" && <button className="fp-b xs red" onClick={() => void this.deleteCount(sel.id)}>Delete</button>}
+                </span>
+              </div>
+              {sel.data.approveNote && <div className="fp-muted">Note: {sel.data.approveNote}</div>}
+              <div className="fp-scroll"><table className="fp-t">
+                <thead><tr><th scope="col">Item</th><th scope="col">System</th><th scope="col">Counted</th><th scope="col">Difference</th><th scope="col">Difference kg</th></tr></thead>
+                <tbody>{m.byItem.map((r) => <tr key={r.item + r.unit}><th scope="row">{r.item} ({r.unit})</th><td>{r.system}</td><td>{r.counted}</td><td style={{ color: r.diff < 0 ? "#B42318" : r.diff > 0 ? "#8A4A0B" : "#1F4A2A", fontWeight: 700 }}>{r.diff > 0 ? "+" : ""}{r.diff}</td><td>{r.kg}</td></tr>)}</tbody>
+              </table></div>
+              <div className="fp-scroll"><table className="fp-t">
+                <thead><tr><th scope="col">Stack / tank</th><th scope="col">Floor</th><th scope="col">System</th><th scope="col">Counted</th><th scope="col">Diff</th><th scope="col">Diff kg</th><th scope="col">%</th><th scope="col">Check</th><th scope="col">Corrected</th><th scope="col">By</th><th scope="col">Note</th></tr></thead>
+                <tbody>{sel.data.lines.map((l) => { const d = lineDiff(l), a = adj.get(l.key); return (
+                  <tr key={l.key} style={{ background: d.flag ? "#FFF4F2" : undefined }}><th scope="row">{l.name}<br /><small className="fp-muted">{l.item}{l.stack ? ` · stack ${l.stack}` : ""}</small></th><td>{l.floor}</td><td>{l.system ?? "–"}</td><td>{l.counted ?? "not counted"}</td><td style={{ fontWeight: 700, color: (d.diff || 0) < 0 ? "#B42318" : (d.diff || 0) > 0 ? "#8A4A0B" : "#1F4A2A" }}>{d.diff == null ? "" : `${d.diff > 0 ? "+" : ""}${d.diff}`}</td><td>{d.kg ?? ""}</td><td>{d.pct ?? ""}</td><td>{d.flag ? "CHECK" : ""}</td><td>{a ? `${a.kind === "godown_in" ? "+" : "−"}${a.bags} (${a.systemAt} → ${a.counted})` : ""}</td><td>{l.by || ""}</td><td>{l.note}</td></tr>); })}</tbody>
+              </table></div>
+            </div>
+          );
+        })()}
+        {!!hist.length && (
+          <div className="fp-inner" style={{ background: "#FFFFFF", border: "1px solid #D9D1BF" }}>
+            <b>Repeated differences (approved counts)</b>
+            <div className="fp-muted">Stacks and tanks whose counts keep differing from the system — the first place to look for loss, wrong entries or unrecorded stock.</div>
+            <div className="fp-scroll"><table className="fp-t">
+              <thead><tr><th scope="col">Stack / tank</th><th scope="col">Place</th><th scope="col">Times short</th><th scope="col">Total diff kg</th><th scope="col">Last counts (newest first)</th></tr></thead>
+              <tbody>{hist.map((h) => <tr key={h.place + h.name}><th scope="row">{h.name}</th><td>{h.place}</td><td>{h.shortCount}</td><td style={{ fontWeight: 700, color: h.totalKg < 0 ? "#B42318" : "#8A4A0B" }}>{h.totalKg}</td><td>{h.counts.map((x) => `${x.date.slice(5)}: ${x.diff == null ? "–" : (x.diff > 0 ? "+" : "") + x.diff}`).join(" · ")}</td></tr>)}</tbody>
+            </table></div>
+          </div>
+        )}
+      </section>
     );
   }
 
@@ -760,5 +1046,23 @@ const CSS = `
 @keyframes fpflash { 25% { filter:drop-shadow(0 0 10px rgba(46,138,71,.95)); } }
 @keyframes fplive { 50% { opacity:.3; } }
 @media (prefers-reduced-motion: reduce) { .fp-drop,.fp-wave,.fp-spin,.fp-drip,.fp-low,.fp-drive,.fp-flash,.fp-live,.fp-ed { animation:none; } .fp-fly,.fp-lvl { transition:none; } }
+.fp-cbadge { position:absolute; right:-10px; top:-12px; min-width:30px; height:26px; padding:0 7px; border-radius:999px; border:2px solid #FFFFFF; color:#FFFFFF; font-size:13px; font-weight:800; box-shadow:0 3px 8px rgba(0,0,0,.25); z-index:4; animation:fpdrop .35s ease-out; }
+.fp-cbadge.on { outline:3px solid #B4610F; }
+.fp-pillst { font-size:12px; font-weight:700; color:#8A4A0B; background:#FBE3C2; border-radius:999px; padding:3px 10px; }
+.fp-prog { height:8px; background:#EEE8DA; border-radius:4px; overflow:hidden; }
+.fp-prog span { display:block; height:100%; background:#2E8A47; transition:width .6s ease; }
+.fp-cbox { background:#FFFFFF; border:2px solid #D9D1BF; border-radius:12px; padding:8px; display:flex; flex-direction:column; align-items:center; gap:2px; font-size:12px; color:#545850; }
+.fp-cbox b { font-size:26px; color:#1E241F; }
+.fp-cin { width:100%; text-align:center; font-size:26px; font-weight:700; border:none; background:transparent; color:#1E241F; font-family:inherit; }
+.fp-clist { display:flex; flex-direction:column; gap:4px; max-height:300px; overflow-y:auto; }
+.fp-cl { display:flex; align-items:center; gap:8px; min-height:40px; padding:6px 10px; border-radius:10px; border:1px solid #D9D1BF; font-size:13px; color:#1E241F; }
+.fp-cl small { color:#545850; }
+.fp-report { margin-top:14px; }
+.fp-scroll { overflow-x:auto; }
+.fp-t { width:100%; min-width:640px; border-collapse:separate; border-spacing:0; font-size:13px; }
+.fp-t th, .fp-t td { padding:7px 9px; border-bottom:1px solid #EEE8DA; text-align:left; vertical-align:top; }
+.fp-t thead th { background:#F0EADC; font-size:12px; }
+.fp-go:disabled, .fp-b:disabled { opacity:.5; }
+@media (prefers-reduced-motion: reduce) { .fp-cbadge { animation:none; } .fp-prog span { transition:none; } }
 @media (max-width: 760px) { .fp-lib { width:100%; flex-direction:row; overflow-x:auto; max-height:none; } .fp-libg { min-width:170px; } .fp-side { max-width:none; } }
 `;
