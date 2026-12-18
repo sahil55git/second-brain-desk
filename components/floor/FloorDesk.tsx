@@ -68,7 +68,7 @@ export default function FloorDesk({ tab }: { tab: FloorTab }) {
       <div className="hub fl">
         <header className="hub-top">
           <div><h1>{m.icon} {m.title}</h1><div className="hub-m">{m.desc}</div></div>
-          <nav className="hub-links">{(Object.keys(META) as FloorTab[]).filter((k) => k !== tab).map((k) => <a key={k} className="hub-btn sm" href={`/${k}`}>{META[k].icon} {META[k].title}</a>)}</nav>
+          <nav className="hub-links">{tab === "godown" && <a className="hub-btn sm" href="/floor-plan">🗺️ Floor plan</a>}{(Object.keys(META) as FloorTab[]).filter((k) => k !== tab).map((k) => <a key={k} className="hub-btn sm" href={`/${k}`}>{META[k].icon} {META[k].title}</a>)}</nav>
         </header>
         {tab === "godown" && <Godown />}
         {tab === "packing" && <Packing />}

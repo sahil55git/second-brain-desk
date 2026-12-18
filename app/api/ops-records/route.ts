@@ -7,8 +7,10 @@ import { getUser, isValidDate } from "@/lib/registerServer";
 import { checkTransfer } from "@/lib/millTransfer";
 
 export const dynamic = "force-dynamic";
-const STAFF_KINDS = ["godown_in", "godown_out", "godown_check", "pack_move", "pack_run", "spare_move", "settle", "dip_read", "cycle_count", "photo_read", "mill_transfer"];
-const OWNER_KINDS = ["contract", "pack_item", "pack_bom", "spare", "maint_plan", "dip_chart", "rule", "rule_fired"];
+// stock_count: a physical count on the Floor plan — staff count, only /api/stock-count/approve approves it
+const STAFF_KINDS = ["godown_in", "godown_out", "godown_check", "pack_move", "pack_run", "spare_move", "settle", "dip_read", "cycle_count", "photo_read", "mill_transfer", "stock_count"];
+// floor_layout: the Floor plan (Layout Studio) — everyone signed in can look, only the owner saves it
+const OWNER_KINDS = ["contract", "pack_item", "pack_bom", "spare", "maint_plan", "dip_chart", "rule", "rule_fired", "floor_layout"];
 const ALL = STAFF_KINDS.concat(OWNER_KINDS);
 const json = (v: unknown) => JSON.parse(JSON.stringify(v ?? {}));
 
@@ -30,6 +32,7 @@ export async function POST(req: NextRequest) {
   const kind = String(b.kind || "");
   if (!ALL.includes(kind)) return NextResponse.json({ error: "Unknown record." }, { status: 400 });
   if (OWNER_KINDS.includes(kind) && !user.isOwner) return NextResponse.json({ error: "Owner access required." }, { status: 403 });
+  if (kind === "stock_count" && b.status === "approved") return NextResponse.json({ error: "Approve a count from the count sheet." }, { status: 403 });
   if (!isValidDate(b.date)) return NextResponse.json({ error: "Date needed." }, { status: 400 });
   let data = json(b.data);
   if (kind === "mill_transfer") {
@@ -53,6 +56,8 @@ export async function PATCH(req: NextRequest) {
   if (OWNER_KINDS.includes(cur.data.kind) && !user.isOwner) return NextResponse.json({ error: "Owner access required." }, { status: 403 });
   // a logged oil transfer is not edited afterwards: the owner removes a wrong one and it is entered again
   if (cur.data.kind === "mill_transfer") return NextResponse.json({ error: "A saved transfer cannot be changed. The owner can remove it; then enter it again." }, { status: 403 });
+  // an approved count is final; approving happens only through /api/stock-count/approve (owner, audited)
+  if (cur.data.kind === "stock_count" && (cur.data.status === "approved" || b.status === "approved")) return NextResponse.json({ error: "An approved count cannot be changed." }, { status: 403 });
   const r = await safeDbCall(() => prisma.opsRecord.update({ where: { id: cur.data!.id }, data: { ...(b.data ? { data: json({ ...(cur.data!.data as object), ...b.data }) } : {}), ...(typeof b.status === "string" ? { status: b.status.slice(0, 20) } : {}) } }));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ ok: true });
