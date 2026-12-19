@@ -81,7 +81,10 @@ async function deliver(ticket: Ticket): Promise<Result> {
     if (res.ok && json?.data?.details?.clientId === body.clientId && Number.isSafeInteger(billNo) && billNo > 0) {
       localStorage.removeItem(key);
       changed();
-      return { data: { reference, details: { billNo } }, ...(typeof json.gstDocNo === "string" ? { gstDocNo: json.gstDocNo } : {}), ...(typeof json.gstError === "string" ? { gstError: json.gstError } : {}) };
+      const gstDocNo = [json.gstDocNo, json.data.details.gstDocNo].find(v => typeof v === "string" && v.trim());
+      const gstError = typeof json.gstError === "string" && json.gstError
+        ? json.gstError : body.gstInvoice && !gstDocNo ? "Check the saved bill in GST Desk before issuing." : "";
+      return { data: { reference, details: { billNo } }, ...(gstDocNo ? { gstDocNo } : {}), ...(gstError ? { gstError } : {}) };
     }
     if (verdict(res.status) === "refused" && localStorage.getItem(key)) {
       persist({ ...ticket, error: String(json?.error || "HTTP " + res.status).slice(0, 200) });

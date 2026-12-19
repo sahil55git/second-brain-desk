@@ -10,13 +10,13 @@ export default function CounterSync({ user, k, refresh, holds, showAmount }: {
   const [list, setList] = useState<Ticket[]>([]);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
-  const [last, setLast] = useState("");
+  const [last, setLast] = useState<{ bill: string; gst?: string; review: boolean }[]>([]);
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const run = useRef<(one?: Ticket) => void>(() => {});
   useEffect(() => {
     let active = true, syncing = false;
-    setLast("");
+    setLast([]);
     setOpen(false);
     setBusy(false);
     const read = () => {
@@ -33,7 +33,8 @@ export default function CounterSync({ user, k, refresh, holds, showAmount }: {
         const results = one ? [await sendTicket(one)] : await syncBills(user);
         const sent = results.filter(r => r.data.details);
         if (active && sent.length) {
-          setLast(sent.map(r => r.data.reference + " → #" + r.data.details?.billNo).join(", "));
+          setLast(sent.map(r => ({ bill: r.data.reference + " → #" + r.data.details?.billNo,
+            gst: r.gstDocNo, review: !!r.gstError })));
           void refresh();
           void holds();
         }
@@ -62,7 +63,7 @@ export default function CounterSync({ user, k, refresh, holds, showAmount }: {
     if (open) dialog.current?.showModal();
     else dialog.current?.close();
   }, [open]);
-  const refused = failed || list.some(t => t.error);
+  const refused = failed || last.some(r => r.review) || list.some(t => t.error);
   const title = refused ? k("Review", "ಪರಿಶೀಲಿಸಿ") : list.length ? k("Pending", "ಬಾಕಿ") : k("Synced", "ಸಿಂಕ್ ಆಗಿದೆ");
   const button = { minHeight: 44, padding: "6px 11px", borderRadius: 10, border: 0, background: "#164e54", color: "white" };
   return <>
@@ -72,7 +73,10 @@ export default function CounterSync({ user, k, refresh, holds, showAmount }: {
       <button type="button" style={{ ...button, float: "right" }} onClick={() => setOpen(false)}>× {k("Close", "ಮುಚ್ಚಿ")}</button>
       <h3>{k("Bill sync", "ಬಿಲ್ ಸಿಂಕ್")}</h3>
       {failed && <p role="alert">{k("Cannot read storage. Keep device data and tell the owner.", "ಡೇಟಾ ಅಳಿಸಬೇಡಿ. ಮಾಲೀಕರಿಗೆ ತಿಳಿಸಿ.")}</p>}
-      {last && <p>{k("Synced", "ಸಿಂಕ್ ಆಗಿದೆ")} · {last}</p>}
+      {last.map(r => <p key={r.bill}>{k("Synced", "ಸಿಂಕ್ ಆಗಿದೆ")} · {r.bill}
+        {r.gst && <> · GST {r.gst}</>}
+        {r.review && <strong role="alert"> · {k("Check GST Desk before issuing", "ನೀಡುವ ಮೊದಲು GST ಡೆಸ್ಕ್ ಪರಿಶೀಲಿಸಿ")}</strong>}
+      </p>)}
       {list.length ? <>
         <p>{k("Keep this device signed in. Do not enter pending bills again. Ask the owner to check refused bills.", "ಲಾಗಿನ್ ಇರಲಿ. ಬಾಕಿ ಬಿಲ್ ಮತ್ತೆ ಮಾಡಬೇಡಿ. ನಿರಾಕರಿಸಿದ ಬಿಲ್ ಮಾಲೀಕರಿಗೆ ತೋರಿಸಿ.")}</p>
         <button type="button" style={button} disabled={busy} onClick={() => run.current()}>↻ {k("Sync pending", "ಸಿಂಕ್ ಮಾಡಿ")}</button>

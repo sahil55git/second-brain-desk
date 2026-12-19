@@ -50,6 +50,12 @@ import { sendToOwners } from "@/lib/bot/push";
 const MODES = ["CASH", "UPI", "BANK", "CREDIT", "OTHER"] as const;
 const UNITS = ["kg", "ltr", "bags", "pcs", "box"];
 
+// Replaying a saved sale must never create a second invoice.
+function replay(data: { details: unknown }) {
+  const gstDocNo = (data.details as { gstDocNo?: unknown } | null)?.gstDocNo;
+  return NextResponse.json({ data, duplicate: true, ...(typeof gstDocNo === "string" && gstDocNo ? { gstDocNo } : {}) });
+}
+
 export async function POST(req: NextRequest) {
   const user = await getUser(req);
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
@@ -79,7 +85,7 @@ export async function POST(req: NextRequest) {
   }
   if (clientId) {
     const dup = await safeDbCall(() => prisma.registerEntry.findFirst({ where: { details: { path: ["clientId"], equals: clientId } } }));
-    if (dup.ok && dup.data) return NextResponse.json({ data: dup.data, duplicate: true }, { status: 200 });
+    if (dup.ok && dup.data) return replay(dup.data);
   }
   if (!isValidDate(body.date)) {
     return NextResponse.json({ error: "date=YYYY-MM-DD is required" }, { status: 400 });
@@ -415,7 +421,7 @@ export async function POST(req: NextRequest) {
   });
 
   if (!result.ok && conflict) return NextResponse.json({ error: conflict }, { status: 409 });
-  if (result.ok && duplicate) return NextResponse.json({ data: result.data, duplicate: true });
+  if (result.ok && duplicate) return replay(result.data);
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
   // GST Desk: cancel the tax invoice of a replaced bill, issue the new one, or a credit note for a return.
   // Done after the bill is safely saved; a failure here is shown in the GST Desk checks ("bill without its tax invoice").

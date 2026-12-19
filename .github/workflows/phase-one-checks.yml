@@ -1,5 +1,7 @@
 name: Business desk verification
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
   pull_request:
     branches: [main, codex/phase-two-transaction-controls]
@@ -37,6 +39,7 @@ jobs:
           npx vitest run lib/__tests__/staffDb.test.ts
           npx vitest run lib/__tests__/ownerReviewDb.test.ts
       - run: node --test scripts/test-owner-offline.mjs
+      - run: bash scripts/recovery/test-check.sh
       - run: node --check public/owner-offline/desk.mjs && node --check public/owner-offline/sw.js
       - name: Check phone-width offline recovery with local sample records
         run: |

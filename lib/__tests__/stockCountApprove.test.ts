@@ -10,6 +10,11 @@ vi.mock("@/lib/db", () => {
     findUnique: async ({ where }: { where: { id: string } }) => m.recs.find((r) => r.id === where.id) || null,
     findMany: async ({ where }: { where: { kind: { in: string[] } } }) => m.recs.filter((r) => where.kind.in.includes(r.kind)),
     create: async ({ data }: { data: Omit<Rec, "id" | "createdAt"> }) => { const r = { ...data, id: `n${m.recs.length}`, createdAt: new Date() }; m.recs.push(r as Rec); return r; },
+    updateMany: async ({ where, data }: { where: Pick<Rec, "id" | "status">; data: Partial<Rec> }) => {
+      const row = m.recs.find(x => x.id === where.id && x.status === where.status);
+      if (row) Object.assign(row, data);
+      return { count: row ? 1 : 0 };
+    },
     update: async ({ where, data }: { where: { id: string }; data: Partial<Rec> }) => { const r = m.recs.find((x) => x.id === where.id)!; Object.assign(r, data); return r; },
   };
   const tx = { opsRecord, auditLog: { create: async ({ data }: { data: Record<string, unknown> }) => { m.audit.push(data); return data; } } };

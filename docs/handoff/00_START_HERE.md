@@ -25,7 +25,7 @@ Prepared 21 Nov 2026 by Claude for Sahil (Mahadev Traders, Bidar). Goal: let ano
 9. Android changes ship only through a new APK from GitHub Actions (release `android-latest`).
 10. The owner is non-technical on Git: the AI opens PRs, the owner (or the AI) squash-merges, then verify `main` on Vercel.
 
-## Where we stopped (21 Nov 2026, evening IST)
+## Historical snapshot through #171 — see 04_APP_STATE_AND_BACKLOG.md for December updates
 - Last merged: **#170** Cashier Hold button, **#171** Android widget taps retry. `main` builds green on Vercel and Android.
 - Waiting on Sahil: install the new APK and re-test widgets (Weigh & Bill, Mill Desk, Cashier tiles + live widget); real-hardware tests; Nilkant's Kannada check; accountant's GST answer for job-work.
 - Next suggested work: backlog items 2–3 (keep-oil bulk, "kept" filter) then Counter v3 items. See `04_APP_STATE_AND_BACKLOG.md`.
