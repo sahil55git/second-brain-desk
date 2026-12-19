@@ -1,6 +1,14 @@
-# 04 — App state (as of 21 Nov 2026, after PR #171) and backlog
+# 04 — App state and backlog, 19 December 2026
 
-Repo `sahil55git/second-brain-desk`, `main`. 171 PRs merged. 137 test files / 1,373 tests passing. Full PR list: `docs/handoff/merged_pr_history.txt`. DB models: `prisma/schema.prisma` (~66 models).
+The older route map and PR history below are a November snapshot. Check main for later changes.
+
+## December release notes
+
+- #202 includes offline counter recovery, payment recovery, shared bulk actions and mixed cash/UPI confirmation. #198–200 were closed as superseded.
+- #204–210 added mobile owner command, closing snapshots, inventory ledger, owner briefing, loss flags, backup tools, floor plans and stock counts.
+- Stock approvals now run in a serializable transaction. Approved counts cannot be edited or deleted through the records API. On a conflict, reload before reviewing the counts again.
+- After offline sync, check the bill number and GST number in Bill sync. If flagged, check GST Desk before issuing anything. Never repeat a sale to recover an invoice.
+- Backup monitoring requires a trusted host and a restore drill. See scripts/recovery/README.md. Hardware and Kannada checks remain open. Phase 9 remains deferred. Phases 13–16 need scope confirmation.
 
 ## Feature map by route
 | Area | Route | Notes |
@@ -19,7 +27,7 @@ Repo `sahil55git/second-brain-desk`, `main`. 171 PRs merged. 137 test files / 1,
 | Bot / Telegram / Discord / WhatsApp | `/api/bot/*` | Chat bot with cron summaries |
 | Android | `mobile/` | Capacitor wrapper, native Bluetooth scale/printer, UPI notification reader, home-screen widgets |
 
-## Recent work (latest 25 PRs, all merged)
+## November history through #171
 #147 mill labels QR · #148 robust self-reconnecting Bluetooth scale/printer · #149–#153 printers (MPT-III receipt, label printer, USB, never hold a shared receipt printer) · #154 type weight by hand when scale offline · #155–#161 Mill Desk updates (optional token print, advance edit/return, customer-khali pays back advance, customer name on Waiting list, New job from Worker mode, customer no. > 9) · #158 Weigh & Bill pay dialog (dark theme, number pad, smart cash suggestions) · #162–#165 Weigh & Bill bills multi-select, hold money, compact slip, printer pill, Reports tab · #166 Cashier desk findable + own tile/icon · #167 Cashier guide/select-many/one-screen money card/live widget · #168 one-view Receive|Return card, dialogs above top bar, landscape layout · #169 oil kept in shop + compact cashier · **#170 Cashier Hold button** · **#171 Android widget taps reliably open their screen**.
 
 ## How the main pieces work (for safe edits)
@@ -45,7 +53,7 @@ Nothing in the last ~40 PRs has been confirmed on the real tablet / phones / pri
 7. **Vyapar handover** — replaced by the GST Desk hand-over workbook (`/gst`). Run both side by side for 1–2 months before stopping Vyapar; CA questions in `docs/GST-DESK.md`.
 8. Move from `prisma db push` to proper **migrations** (needs a baseline; do carefully, never `migrate dev` on prod).
 9. Fix the wrong PIN in `docs/BLUETOOTH-SCALE.md` (correct: iScale S-18 PIN **0111**).
-10. Counter v3 not built: **GST credit-note slip for returns**, **UPI paid check**, **server-side discount limit** (currently client-side 10%).
+10. Verify return credit-note printing and manual UPI confirmation on the tablet. Server discount enforcement exists. Manual confirmation does not verify a bank transfer.
 11. Mill Desk open questions listed in the Claude Project doc `mill-desk-plan.md` (not exported here — ask to export).
 12. Project/handoff docs need updating after each feature: Cashier desk, Hold and Keep-oil are **not yet** written to the Claude Project docs.
 13. Ekatva blend (Sunflower + Rice Bran 50:50) and Karadi pack: label/launch work, not in the app yet.

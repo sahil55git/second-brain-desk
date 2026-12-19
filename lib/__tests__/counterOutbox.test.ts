@@ -78,3 +78,14 @@ it("does not send or report success if storage fails", async () => {
   await expect(submitBill("alice", sale)).rejects.toThrow("storage");
   expect(network).not.toHaveBeenCalled();
 });
+
+it.each(["SC-123", null])("recovers a GST replay with stored number %s without reselling", async gstDocNo => {
+  network.mockRejectedValueOnce(new Error("lost reply")).mockImplementationOnce((_url, init) =>
+    Response.json({ duplicate: true, data: { details: { clientId: JSON.parse(init.body).clientId, billNo: 17, gstDocNo } } }));
+  await submitBill("alice", { ...sale, gstInvoice: {} });
+  const [result] = await syncBills("alice");
+  expect(result.gstDocNo).toBe(gstDocNo ?? undefined);
+  expect(!!result.gstError).toBe(!gstDocNo);
+  expect(values.size).toBe(0);
+  expect(network).toHaveBeenCalledTimes(2);
+});

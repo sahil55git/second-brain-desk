@@ -52,3 +52,18 @@ openssl cms -decrypt -binary -inform DER -in /trusted/archive/database.cms -inke
 ```
 
 Check register, closing and audit counts, most recent bills, stock, outstanding balances, permissions and sign-in with a matching app version. Reconcile paper bills since the snapshot. Switch the app connection only after owner approval. Keep the original database for rollback. Database dumps exclude external files, external storage, environment settings and cluster roles. Back these up separately. Changes after the last successful backup require separate recovery.
+
+## Monitor the nightly backup
+
+After the first successful backup and restore drill, install the independent 7 am India time check on the backup host.
+
+```sh
+install -m600 mahadev-check.service mahadev-check.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user start mahadev-check.service
+systemctl --user enable --now mahadev-check.timer
+systemctl --user list-timers mahadev-check.timer
+journalctl --user -u mahadev-check.service -n 10
+```
+
+The check fails if the newest completed archive is missing, incomplete, damaged, future-dated or older than one daily interval. A failed unit appears in systemd. Configure external monitoring for failed or missed runs on the host to receive notifications. No message is sent automatically. Checksum verification does not verify decryption or database contents. Keep running isolated restore drills.

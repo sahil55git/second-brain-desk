@@ -89,3 +89,20 @@ it.runIf(db)("serializes concurrent retries, refunds, replacements and monthly p
   expect((await prisma.registerEntry.findUnique({ where: { id: pending.id } }))?.details).toEqual(pending.details);
   expect(await prisma.auditLog.count({ where: { entityId: pending.id, summary: { startsWith: "Payment check" } } })).toBe(1);
 },30000);
+
+it.runIf(db)("posts one correction for competing approvals and keeps the count final", async () => {
+  const { POST } = await import("@/app/api/stock-count/approve/route");
+  const { PATCH, DELETE } = await import("@/app/api/ops-records/route");
+  await prisma.opsRecord.create({ data: { date, kind: "godown_in", ref: "Z1", data: { stack: "Z1", seed: "Karadi", bags: 10, kg: 400 } } });
+  const { id } = await prisma.opsRecord.create({ data: { date, kind: "stock_count", status: "submitted",
+    data: { place: "Godown", placeId: "g", lines: [{ key: "lot", name: "Z1", stack: "Z1", kind: "stack", item: "Karadi", unit: "bags", kgEach: 40, system: 10, counted: 8 }] },
+  } });
+  const approve = () => POST(req({ id, adjust: ["lot"] }));
+  const results = await Promise.all([approve(), approve()]);
+  expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+  expect(await prisma.opsRecord.count({ where: { data: { path: ["countId"], equals: id } } })).toBe(1);
+  expect(await prisma.auditLog.count({ where: { entityId: id, action: "APPROVE" } })).toBe(1);
+  expect((await PATCH(req({ id, status: "open" }))).status).toBe(403);
+  expect((await DELETE(new NextRequest("http://localhost/api/ops-records?id=" + id, { method: "DELETE" }))).status).toBe(409);
+  expect((await prisma.opsRecord.findUnique({ where: { id } }))?.status).toBe("approved");
+});

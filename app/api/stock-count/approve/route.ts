@@ -22,26 +22,32 @@ export async function POST(req: NextRequest) {
   const keys: string[] = Array.isArray(b.adjust) ? b.adjust.filter((k: unknown): k is string => typeof k === "string").slice(0, 600) : [];
   const note = typeof b.note === "string" ? b.note.trim().slice(0, 300) : "";
 
-  const cur = await safeDbCall(() => prisma.opsRecord.findUnique({ where: { id } }));
-  if (!cur.ok) return NextResponse.json({ error: cur.error }, { status: 503 });
-  if (!cur.data || cur.data.kind !== COUNT_KIND) return NextResponse.json({ error: "Count not found." }, { status: 404 });
-  if (cur.data.status === "approved") return NextResponse.json({ error: "This count is already approved." }, { status: 409 });
-  const count = cleanCount(cur.data.data);
-  if (!count) return NextResponse.json({ error: "This count cannot be read." }, { status: 400 });
-  if (!count.lines.some((l) => l.counted != null)) return NextResponse.json({ error: "Nothing has been counted yet." }, { status: 400 });
-
-  const today = businessDate(Date.now());
-  // bags left NOW, from the same records the Seed godown page uses
-  const gRes = await safeDbCall(() => prisma.opsRecord.findMany({ where: { kind: { in: ["godown_in", "godown_out", "godown_check"] } }, orderBy: [{ date: "asc" }, { createdAt: "asc" }] }));
-  if (!gRes.ok) return NextResponse.json({ error: gRes.error }, { status: 503 });
-  const recs: OpsRec[] = gRes.data.map((r: { id: string; kind: string; date: string; ref: string | null; data: unknown; status: string }) => ({ id: r.id, kind: r.kind, date: r.date, ref: r.ref, data: (r.data && typeof r.data === "object" ? r.data : {}) as Record<string, unknown>, status: r.status }));
-  const stacks = godownStacks(recs, today);
-  const adj = adjustmentsFor(count.lines, keys, stacks.map((s) => ({ stack: s.stack, bagsLeft: s.bagsLeft })));
-  const seedOf = new Map(stacks.map((s) => [s.stack.trim().toLowerCase(), s.seed]));
-  const sum = countSummary(count.lines);
-  const at = new Date().toISOString();
-
+  const conflict = () => NextResponse.json({ error: "Stock changed. Refresh the count before approving." }, { status: 409 });
   const r = await safeDbCall(() => prisma.$transaction(async (tx) => {
+    const cur = await tx.opsRecord.findUnique({ where: { id } });
+    if (!cur || cur.kind !== COUNT_KIND) return NextResponse.json({ error: "Count not found." }, { status: 404 });
+    if (cur.status === "approved") return NextResponse.json({ error: "This count is already approved." }, { status: 409 });
+    const count = cleanCount(cur.data);
+    if (!count) return NextResponse.json({ error: "This count cannot be read." }, { status: 400 });
+    if (!count.lines.some((l) => l.counted != null)) return NextResponse.json({ error: "Nothing has been counted yet." }, { status: 400 });
+
+    // Claim the count before posting corrections. A rollback releases the claim.
+    const previous = cur.status;
+    const claim = await tx.opsRecord.updateMany({
+      where: { id, kind: COUNT_KIND, status: previous, updatedAt: cur.updatedAt },
+      data: { status: "approved" },
+    });
+    if (!claim.count) return conflict();
+    const today = businessDate(Date.now());
+    // bags left NOW, from the same records the Seed godown page uses
+    const gRes = await tx.opsRecord.findMany({ where: { kind: { in: ["godown_in", "godown_out", "godown_check"] } }, orderBy: [{ date: "asc" }, { createdAt: "asc" }] });
+    const recs: OpsRec[] = gRes.map((r: { id: string; kind: string; date: string; ref: string | null; data: unknown; status: string }) => ({ id: r.id, kind: r.kind, date: r.date, ref: r.ref, data: (r.data && typeof r.data === "object" ? r.data : {}) as Record<string, unknown>, status: r.status }));
+    const stacks = godownStacks(recs, today);
+    const adj = adjustmentsFor(count.lines, keys, stacks.map((s) => ({ stack: s.stack, bagsLeft: s.bagsLeft })));
+    const seedOf = new Map(stacks.map((s) => [s.stack.trim().toLowerCase(), s.seed]));
+    const sum = countSummary(count.lines);
+    const at = new Date().toISOString();
+
     const made = [];
     for (const a of adj) {
       const line = count.lines.find((l) => l.key === a.key)!;
@@ -55,9 +61,12 @@ export async function POST(req: NextRequest) {
     await tx.opsRecord.update({ where: { id }, data: { status: "approved", data: JSON.parse(JSON.stringify(after)) } });
     await writeAudit(tx, user, "APPROVE", "StockCount", id,
       `Stock count ${count.place}: ${sum.counted} counted, ${sum.short} short, ${sum.over} over, net ${sum.netKg} kg; ${made.length} godown correction(s)${note ? ` · ${note}` : ""}`,
-      { status: cur.data!.status }, { status: "approved", adjustments: made });
-    return { adjustments: made };
+      { status: previous }, { status: "approved", adjustments: made });
+    return NextResponse.json({ ok: true, adjustments: made });
+  }, { isolationLevel: "Serializable" }).catch((err) => {
+    if (err?.code === "P2034") return conflict();
+    throw err;
   }));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
-  return NextResponse.json({ ok: true, adjustments: r.data.adjustments });
+  return r.data;
 }

@@ -22,6 +22,22 @@ backup)
   trap - EXIT
   echo "Encrypted archive created: $DESK_BACKUP_DIR/$name"
   ;;
+check)
+  : "${DESK_BACKUP_DIR:?Set an absolute private backup directory}"
+  [[ "$DESK_BACKUP_DIR" == /* ]] || exit 2
+  cd -- "$DESK_BACKUP_DIR"
+  export LC_ALL=C
+  shopt -s nullglob
+  archives=(mahadev-????????T??????Z-*/ )
+  (( ${#archives[@]} )) || { echo "No completed backup found." >&2; exit 1; }
+  latest=${archives[-1]}
+  cd -- "$latest"
+  test -s database.cms && test -s SHA256SUMS || { echo "Incomplete backup." >&2; exit 1; }
+  [[ $(sha256sum database.cms) == "$(cat SHA256SUMS)" ]] || { echo "Archive damaged." >&2; exit 1; }
+  age=$(( $(date +%s) - $(stat -c %Y database.cms) ))
+  (( age >= 0 && age <= 86400 )) || { echo "Backup overdue or clock incorrect." >&2; exit 1; }
+  echo "Backup checksum verified. Age in seconds: $age"
+  ;;
 drill)
   # No destination argument. A drill can only create a fresh isolated cluster.
   [[ $# == 2 ]] || exit 2
@@ -48,5 +64,5 @@ drill)
   psql -X -v ON_ERROR_STOP=1 -c 'SELECT count(*) AS register_rows FROM public."RegisterEntry";' -c 'SELECT count(*) AS closing_rows FROM public."DailyClosing";' -c 'SELECT count(*) AS audit_rows FROM public."AuditLog";'
   echo "Restore drill passed. No live database was modified."
   ;;
-*) echo "Usage: bash desk-backup.sh backup | drill ARCHIVE_DIRECTORY" >&2; exit 2 ;;
+*) echo "Usage: bash desk-backup.sh backup | check | drill ARCHIVE_DIRECTORY" >&2; exit 2 ;;
 esac

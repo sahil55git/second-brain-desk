@@ -58,6 +58,16 @@ export async function PATCH(req: NextRequest) {
   if (cur.data.kind === "mill_transfer") return NextResponse.json({ error: "A saved transfer cannot be changed. The owner can remove it; then enter it again." }, { status: 403 });
   // an approved count is final; approving happens only through /api/stock-count/approve (owner, audited)
   if (cur.data.kind === "stock_count" && (cur.data.status === "approved" || b.status === "approved")) return NextResponse.json({ error: "An approved count cannot be changed." }, { status: 403 });
+  if (cur.data.kind === "stock_count") {
+    const row = cur.data;
+    const edit = await safeDbCall(() => prisma.opsRecord.updateMany({
+      where: { id: row.id, status: row.status, updatedAt: row.updatedAt },
+      data: { ...(b.data ? { data: json({ ...(row.data as object), ...b.data }) } : {}), ...(typeof b.status === "string" ? { status: b.status.slice(0, 20) } : {}) },
+    }));
+    if (!edit.ok) return NextResponse.json({ error: edit.error }, { status: 503 });
+    if (!edit.data.count) return NextResponse.json({ error: "Count changed. Refresh first." }, { status: 409 });
+    return NextResponse.json({ ok: true });
+  }
   const r = await safeDbCall(() => prisma.opsRecord.update({ where: { id: cur.data!.id }, data: { ...(b.data ? { data: json({ ...(cur.data!.data as object), ...b.data }) } : {}), ...(typeof b.status === "string" ? { status: b.status.slice(0, 20) } : {}) } }));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ ok: true });
@@ -66,7 +76,10 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = await getUser(req);
   if (!user?.isOwner) return NextResponse.json({ error: "Owner access required." }, { status: 403 });
-  const r = await safeDbCall(() => prisma.opsRecord.delete({ where: { id: req.nextUrl.searchParams.get("id") || "" } }));
+  const r = await safeDbCall(() => prisma.opsRecord.deleteMany({
+    where: { id: req.nextUrl.searchParams.get("id") || "", NOT: { kind: "stock_count", status: "approved" } },
+  }));
+  if (r.ok && !r.data.count) return NextResponse.json({ error: "Record missing or approved." }, { status: 409 });
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ ok: true });
 }

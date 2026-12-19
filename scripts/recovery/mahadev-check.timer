@@ -1,0 +1,9 @@
+[Unit]
+Description=Mahadev daily backup verification
+
+[Timer]
+OnCalendar=*-*-* 07:00:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target
