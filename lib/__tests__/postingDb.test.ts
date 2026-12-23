@@ -106,3 +106,16 @@ it.runIf(db)("posts one correction for competing approvals and keeps the count f
   expect((await DELETE(new NextRequest("http://localhost/api/ops-records?id=" + id, { method: "DELETE" }))).status).toBe(409);
   expect((await prisma.opsRecord.findUnique({ where: { id } }))?.status).toBe("approved");
 });
+
+it.runIf(db)("prices a register sale from the latest applicable purchase day only",async()=>{
+ const {GET}=await import("@/app/api/reports/profit/route");
+ const party=await prisma.party.create({data:{name:"Profit test"}});
+ const item=await prisma.item.create({data:{name:"Test oil",sku:"profit-test"}});
+ for(const [i,day] of ["2026-01-01","2026-01-02","2026-01-02","2026-01-04"].entries()){
+   await prisma.purchaseBill.create({data:{partyId:party.id,billNo:"COST"+i,date:day,lineItems:{create:{name:item.name,itemId:item.id,unit:"kg",qty:i+1,lineTotalInr:(i+1)*(100+10*i)}}}});
+ }
+ await prisma.registerEntry.create({data:{kind:"SALE",date:"2026-01-03",item:item.sku,unit:"kg",qty:1,amountInr:150}});
+ const r=await GET(new NextRequest("http://localhost/api/reports/profit?date=2026-01-03"));
+ expect(r.status).toBe(200);
+ expect((await r.json()).products[0].buy).toMatchObject({rate:116,date:"2026-01-02"});
+});
