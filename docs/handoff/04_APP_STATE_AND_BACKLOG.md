@@ -4,6 +4,8 @@ The older route map and PR history below are a November snapshot. Check main for
 
 ## December release notes
 
+- Phase 21 · Reports → Employee accountability (/reports/team). Review recorded names, bill changes, rate reductions and shop gaps, with the live register approval queue listed separately. Verify shared names and receipts before attributing activity.
+
 - #202 includes offline counter recovery, payment recovery, shared bulk actions and mixed cash/UPI confirmation. #198–200 were closed as superseded.
 - #204–210 added mobile owner command, closing snapshots, inventory ledger, owner briefing, loss flags, backup tools, floor plans and stock counts.
 - Stock approvals now run in a serializable transaction. Approved counts cannot be edited or deleted through the records API. On a conflict, reload before reviewing the counts again.
