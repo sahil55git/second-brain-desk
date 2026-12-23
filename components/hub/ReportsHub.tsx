@@ -683,6 +683,7 @@ export default function ReportsHub() {
           <a className="hub-btn" href="/cash">💵 Cash tally</a>
           <a className="hub-btn" href="/reports/closing">✅ Day closing</a>
           <a className="hub-btn" href="/reports/team">👥 Employee accountability</a>
+          <a className="hub-btn" href="/reports/profit">📈 Daily profitability</a>
           <a className="hub-btn" href="/tallies">🧮 All tallies</a>
           <a className="hub-btn" href="/">🗂️ Full desk</a>
           <a className="hub-btn" href="/settings">⚙️ Settings</a>
