@@ -9,7 +9,9 @@ import { getUser } from "@/lib/registerServer";
 import { businessDate } from "@/lib/register";
 import { writeAudit } from "@/lib/auditServer";
 import { godownStacks, type OpsRec } from "@/lib/stockOps";
-import { COUNT_KIND, adjustmentsFor, cleanCount, countSummary } from "@/lib/stockCount";
+import { createHash } from "node:crypto";
+import { floorReview } from "@/lib/floorReconcile";
+import { COUNT_KIND, cleanCount, countSummary } from "@/lib/stockCount";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +33,18 @@ export async function POST(req: NextRequest) {
     if (!count) return NextResponse.json({ error: "This count cannot be read." }, { status: 400 });
     if (!count.lines.some((l) => l.counted != null)) return NextResponse.json({ error: "Nothing has been counted yet." }, { status: 400 });
 
+    const today = businessDate(Date.now());
+    // bags left NOW, from the same records the Seed godown page uses
+    const gRes = await tx.opsRecord.findMany({ where: { kind: { in: ["godown_in", "godown_out", "godown_check"] } }, orderBy: [{ date: "asc" }, { createdAt: "asc" }] });
+    const recs: OpsRec[] = gRes.map((r: { id: string; kind: string; date: string; ref: string | null; data: unknown; status: string }) => ({ id: r.id, kind: r.kind, date: r.date, ref: r.ref, data: (r.data && typeof r.data === "object" ? r.data : {}) as Record<string, unknown>, status: r.status }));
+    const stacks = godownStacks(recs, today);
+    // Preview and posting use the same complete godown history, inside the transaction.
+    const review = floorReview(count.lines, stacks);
+    const version = createHash("sha256").update(JSON.stringify([id,cur.updatedAt,cur.status,count,review])).digest("hex");
+    if (b.preview === true) return NextResponse.json({ ...review, version, place:count.place }, {headers:{"Cache-Control":"private, no-store"}});
+    if (b.version !== version) return conflict();
+    const adj = review.adjustments.filter(a=>keys.includes(a.key));
+    if (adj.length !== keys.length) return NextResponse.json({error:"Invalid correction. Review the stack links and quantities."},{status:409});
     // Claim the count before posting corrections. A rollback releases the claim.
     const previous = cur.status;
     const claim = await tx.opsRecord.updateMany({
@@ -38,12 +52,6 @@ export async function POST(req: NextRequest) {
       data: { status: "approved" },
     });
     if (!claim.count) return conflict();
-    const today = businessDate(Date.now());
-    // bags left NOW, from the same records the Seed godown page uses
-    const gRes = await tx.opsRecord.findMany({ where: { kind: { in: ["godown_in", "godown_out", "godown_check"] } }, orderBy: [{ date: "asc" }, { createdAt: "asc" }] });
-    const recs: OpsRec[] = gRes.map((r: { id: string; kind: string; date: string; ref: string | null; data: unknown; status: string }) => ({ id: r.id, kind: r.kind, date: r.date, ref: r.ref, data: (r.data && typeof r.data === "object" ? r.data : {}) as Record<string, unknown>, status: r.status }));
-    const stacks = godownStacks(recs, today);
-    const adj = adjustmentsFor(count.lines, keys, stacks.map((s) => ({ stack: s.stack, bagsLeft: s.bagsLeft })));
     const seedOf = new Map(stacks.map((s) => [s.stack.trim().toLowerCase(), s.seed]));
     const sum = countSummary(count.lines);
     const at = new Date().toISOString();

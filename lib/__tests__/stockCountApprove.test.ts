@@ -38,6 +38,35 @@ beforeEach(() => {
   ];
 });
 
+async function preview(){
+ const r=await POST(req({id:"c1",preview:true}));
+ expect(r.status).toBe(200);
+ return r.json();
+}
+
+it("previews without writing and refuses a changed balance or count",async()=>{
+ const {version,adjustments}=await preview();
+ expect(adjustments.map((x:{diff:number})=>x.diff)).toEqual([-6,5]);
+ expect(m.audit).toHaveLength(0);
+ m.recs[1].data.bags=15;
+ const approve=()=>POST(req({id:"c1",adjust:["lot1"],version}));
+ expect((await approve()).status).toBe(409);
+ m.recs[1].data.bags=14;
+ m.recs[3].data.place="Another room";
+ expect((await approve()).status).toBe(409);
+ expect(m.recs[3].status).toBe("submitted");
+ expect(m.recs).toHaveLength(4);
+});
+
+it("rejects a repeated, unknown or unreviewed correction",async()=>{
+ const {version}=await preview();
+ for(const adjust of [["lot1","lot1"],["khali"],["missing"]]){
+   expect((await POST(req({id:"c1",adjust,version}))).status).toBe(409);
+ }
+ expect((await POST(req({id:"c1",adjust:["lot1"]}))).status).toBe(409);
+ expect(m.audit).toHaveLength(0);
+});
+
 it("lets only the owner approve, and only a real count", async () => {
   m.owner = false;
   expect((await POST(req({ id: "c1", adjust: ["lot1"] }))).status).toBe(403);
@@ -48,7 +77,7 @@ it("lets only the owner approve, and only a real count", async () => {
 
 it("corrects chosen stacks from the bags left now, records the rest, and audits it", async () => {
   // A1 has 166 left now (2 more bags went out after counting started): 160 counted → OUT 6, not 8
-  const res = await POST(req({ id: "c1", adjust: ["lot1", "lot2", "khali", "lot3"], note: "torn bags" }));
+  const res = await POST(req({ id: "c1", version:(await preview()).version, adjust: ["lot1", "lot2"], note: "torn bags" }));
   expect(res.status).toBe(200);
   const made = m.recs.filter((r) => r.data.reason === "physical count");
   expect(made.map((r) => [r.kind, r.ref, r.data.bags, r.data.kg])).toEqual([["godown_out", "A1", 6, 280.2], ["godown_in", "B2", 5, 233.5]]);
@@ -65,7 +94,7 @@ it("corrects chosen stacks from the bags left now, records the rest, and audits 
 });
 
 it("records the count without corrections when none are chosen", async () => {
-  expect((await POST(req({ id: "c1", adjust: [] }))).status).toBe(200);
+  expect((await POST(req({ id: "c1", version:(await preview()).version, adjust: [] }))).status).toBe(200);
   expect(m.recs.filter((r) => r.data.reason === "physical count")).toHaveLength(0);
   expect(m.recs.find((r) => r.id === "c1")!.status).toBe("approved");
 });

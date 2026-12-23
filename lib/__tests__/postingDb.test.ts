@@ -97,7 +97,9 @@ it.runIf(db)("posts one correction for competing approvals and keeps the count f
   const { id } = await prisma.opsRecord.create({ data: { date, kind: "stock_count", status: "submitted",
     data: { place: "Godown", placeId: "g", lines: [{ key: "lot", name: "Z1", stack: "Z1", kind: "stack", item: "Karadi", unit: "bags", kgEach: 40, system: 10, counted: 8 }] },
   } });
-  const approve = () => POST(req({ id, adjust: ["lot"] }));
+  const {version} = await (await POST(req({id,preview:true}))).json();
+  expect(version).toBeTruthy();
+  const approve = () => POST(req({ id, version, adjust: ["lot"] }));
   const results = await Promise.all([approve(), approve()]);
   expect(results.map(r => r.status).sort()).toEqual([200, 409]);
   expect(await prisma.opsRecord.count({ where: { data: { path: ["countId"], equals: id } } })).toBe(1);
@@ -111,7 +113,7 @@ it.runIf(db)("prices a register sale from the latest applicable purchase day onl
  const {GET}=await import("@/app/api/reports/profit/route");
  const party=await prisma.party.create({data:{name:"Profit test"}});
  const item=await prisma.item.create({data:{name:"Test oil",sku:"profit-test"}});
- for(const [i,day] of ["2026-01-01","2026-01-02","2026-01-02","2026-01-04"].entries()){
+ for(const [i,day] of Array.from(["2026-01-01","2026-01-02","2026-01-02","2026-01-04"].entries())){
    await prisma.purchaseBill.create({data:{partyId:party.id,billNo:"COST"+i,date:day,lineItems:{create:{name:item.name,itemId:item.id,unit:"kg",qty:i+1,lineTotalInr:(i+1)*(100+10*i)}}}});
  }
  await prisma.registerEntry.create({data:{kind:"SALE",date:"2026-01-03",item:item.sku,unit:"kg",qty:1,amountInr:150}});
