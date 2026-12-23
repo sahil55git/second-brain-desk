@@ -6,6 +6,7 @@
 // linked to a Seed godown stack and tanks linked to a stock-ledger row follow the app every 20 s.
 // Pure logic and tests: lib/floorPlan.ts.
 import { Component, createRef, type CSSProperties, type PointerEvent as RPE } from "react";
+import FloorReview from "./FloorReview";
 import { useSession } from "next-auth/react";
 import { businessDate } from "@/lib/register";
 import { godownStacks, type OpsRec } from "@/lib/stockOps";
@@ -31,7 +32,7 @@ interface S {
   newOpen: boolean; nl: { name: string; tpl: StarterKind; size: number }; ni: NI | null; mv: { to: string | null; n: number };
   fly: { x: number; y: number; n: number; c: string } | null; last: string | null; n: number; live: boolean; flash: Record<string, boolean> | null;
   synced: string; log: Log[]; save: "idle" | "unsaved" | "saving" | "saved" | "error"; loaded: boolean; stacks: StackFig[]; tanks: TankFig[]; boxW: number;
-  count: CountRec | null; cSel: string | null; counts: CountRec[]; report: boolean; repSel: string | null; approving: boolean; adjKeys: string[]; planKeys: string[]; approveNote: string; cMsg: string | null;
+  count: CountRec | null; cSel: string | null; counts: CountRec[]; report: boolean; repSel: string | null; approving: boolean; cMsg: string | null;
 }
 
 export default function FloorPlanStudio() {
@@ -42,6 +43,8 @@ export default function FloorPlanStudio() {
 }
 
 class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
+  savingId = "";
+  savingCount: Promise<boolean> = Promise.resolve(true);
   cSaveT: ReturnType<typeof setTimeout> | null = null;
   hist: string[] = [];
   roomRef = createRef<HTMLDivElement>();
@@ -61,7 +64,7 @@ class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
       studio: starterStudio(), cur: "g", sel: null, ed: null, snap: true, nums: true, view: "item", lockAll: !p.isOwner, q: "",
       newOpen: false, nl: { name: "New layout", tpl: "blank", size: 1 }, ni: null, mv: { to: null, n: 5 }, fly: null, last: null, n: 100,
       live: true, flash: null, synced: "", log: [], save: "idle", loaded: false, stacks: [], tanks: [], boxW: 960,
-      count: null, cSel: null, counts: [], report: false, repSel: null, approving: false, adjKeys: [], planKeys: [], approveNote: "", cMsg: null,
+      count: null, cSel: null, counts: [], report: false, repSel: null, approving: false, cMsg: null,
     };
   }
 
@@ -130,13 +133,18 @@ class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
   }
   queueCountSave(status?: string) {
     if (this.cSaveT) clearTimeout(this.cSaveT);
-    this.cSaveT = setTimeout(() => void this.saveCount(status), status ? 0 : 800);
-  }
-  async saveCount(status?: string) {
     const c = this.state.count;
     if (!c) return;
+    this.cSaveT = setTimeout(() => { this.cSaveT = null; this.persistCount(c, status); }, status ? 0 : 800);
+  }
+  persistCount(c: CountRec, status?: string) {
+    this.savingId = c.id;
+    this.savingCount = this.savingCount.then(() => this.saveCount(c, status));
+  }
+  async saveCount(c: CountRec, status?: string) {
     const r = await fetch("/api/ops-records", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, data: c.data, ...(status ? { status } : {}) }) }).catch(() => null);
-    this.setState({ cMsg: r && r.ok ? null : "Count not saved — check the connection; it saves again on the next change." });
+    if (this.state.count?.id === c.id) this.setState({ cMsg: r && r.ok ? null : "Count not saved — check the connection; it saves again on the next change." });
+    return !!r?.ok;
   }
   submitCount() {
     const c = this.state.count;
@@ -145,29 +153,27 @@ class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
     this.setState((s) => ({ count: rec, counts: s.counts.map((x) => (x.id === rec.id ? rec : x)) }), () => this.queueCountSave("submitted"));
     this.note(`Count sent to the owner: ${c.data.place}`);
   }
-  openApprove() {
+  async openApprove() {
     const c = this.state.count;
     if (!c) return;
-    const adjKeys = c.data.lines.filter((l) => l.kind === "stack" && (lineDiff(l).diff || 0) !== 0).map((l) => l.key);
-    const planKeys = c.data.lines.filter((l) => l.kind === "typed" && (lineDiff(l).diff || 0) !== 0).map((l) => l.key);
-    this.setState({ approving: true, adjKeys, planKeys, approveNote: "" });
+    if (this.cSaveT) {
+      clearTimeout(this.cSaveT);
+      this.cSaveT = null;
+      this.persistCount(c, c.status);
+    }
+    if (this.savingId === c.id && !await this.savingCount) {
+      this.setState({cMsg:"Count not saved. Check your connection and save the count again before review."});
+      return;
+    }
+    if (this.state.count !== c) return;
+    this.setState({ approving: true, cMsg: null });
   }
-  async approve() {
-    const c = this.state.count;
-    if (!c) return;
-    if (this.cSaveT) { clearTimeout(this.cSaveT); await this.saveCount(); }
-    this.setState({ cMsg: "Approving…" });
-    const r = await fetch("/api/stock-count/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, adjust: this.state.adjKeys, note: this.state.approveNote }) }).catch(() => null);
-    const j = r ? await r.json().catch(() => ({})) : {};
-    if (!r || !r.ok) { this.setState({ cMsg: j.error || "Could not approve — check the connection." }); return; }
-    // typed (unlinked) stacks: the plan takes the counted figure when the owner chose it
-    const plan = new Map(c.data.lines.filter((l) => this.state.planKeys.includes(l.key) && l.counted != null).map((l) => [l.key, Math.round(l.counted!)]));
+  async approved(c: CountRec, n: number, plan: Map<string, number>) {
     if (plan.size) {
       this.snapHist();
-      this.setState((s) => ({ studio: { ...s.studio, places: s.studio.places.map((p) => (p.id !== c.data.placeId ? p : { ...p, floors: p.floors.map((f) => ({ ...f, objs: f.objs.map((o) => (o.kind === "lot" && plan.has(o.id) ? { ...o, now: plan.get(o.id)! } : o)) })) })) } }));
+      this.setState((s) => ({ studio: { ...s.studio, places: s.studio.places.map((p) => (p.id !== c.data.placeId ? p : { ...p, floors: p.floors.map((f) => ({ ...f, objs: f.objs.map((o) => (o.kind === "lot" && !o.stack && plan.has(o.id) ? { ...o, now: plan.get(o.id)! } : o)) })) })) } }));
       this.queueSave();
     }
-    const n = (j.adjustments || []).length;
     this.note(`Count approved: ${c.data.place} · ${n} godown correction(s)${plan.size ? ` · ${plan.size} plan stack(s) updated` : ""}`);
     await this.loadCounts();
     this.setState({ count: null, approving: false, cSel: null, cMsg: null, report: true, repSel: c.id });
@@ -683,33 +689,9 @@ class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
     const d = l ? lineDiff(l) : null;
     const col = (st: string) => (st === "match" ? "#1F4A2A" : st === "short" ? "#B42318" : st === "over" ? "#8A4A0B" : "#545850");
     const statusTxt = c.status === "counting" ? "Counting" : c.status === "submitted" ? "Sent to the owner" : "Approved";
-    if (s.approving && owner) {
-      const diffs = c.data.lines.filter((x) => (lineDiff(x).diff || 0) !== 0 || lineDiff(x).state === "nosystem");
-      const tog = (k: "adjKeys" | "planKeys", key: string) => this.setState((st) => ({ [k]: st[k].includes(key) ? st[k].filter((x) => x !== key) : [...st[k], key] }) as Pick<S, "adjKeys" | "planKeys">);
-      return (
-        <div className="fp-card" style={{ border: "2px solid #B4610F" }}>
-          <b style={{ fontSize: 16 }}>Approve count · {c.data.place}</b>
-          <div className="fp-muted">{sum.counted} of {sum.lines} counted · {sum.short} short · {sum.over} over · net {sum.netKg} kg · {sum.flagged} to check{sum.counted < sum.lines ? ` · ${sum.lines - sum.counted} not counted (left as they are)` : ""}</div>
-          {!diffs.length && <div>Everything counted matches the system. Approving records the count; nothing is corrected.</div>}
-          {diffs.map((x) => {
-            const dd = lineDiff(x);
-            return (
-              <div key={x.key} className="fp-inner" style={{ gap: 4 }}>
-                <div className="fp-row" style={{ justifyContent: "space-between" }}><b>{x.name}</b><span style={{ color: col(dd.state), fontWeight: 700 }}>{dd.diff != null ? `${dd.diff > 0 ? "+" : ""}${dd.diff} ${x.unit} · ${dd.kg} kg${dd.flag ? " · CHECK" : ""}` : "no system figure"}</span></div>
-                <div className="fp-muted">System {x.system ?? "–"} · counted {x.counted} · by {x.by || "–"}{x.note ? ` · ${x.note}` : ""}</div>
-                {x.kind === "stack" && <label className="fp-row" style={{ fontSize: 13 }}><input type="checkbox" checked={s.adjKeys.includes(x.key)} onChange={() => tog("adjKeys", x.key)} /> Correct Seed godown stack {x.stack} to the count</label>}
-                {x.kind === "typed" && <label className="fp-row" style={{ fontSize: 13 }}><input type="checkbox" checked={s.planKeys.includes(x.key)} onChange={() => tog("planKeys", x.key)} /> Update the plan to the count</label>}
-                {x.kind === "tank" && <div className="fp-muted">Tank: recorded in this count only. Tank stock follows the daily closing count.</div>}
-              </div>
-            );
-          })}
-          <label className="fp-lbl">Reason / note (kept with the count)<input className="fp-in" value={s.approveNote} onChange={(e) => this.setState({ approveNote: e.target.value })} placeholder="e.g. torn bags, wrong stack entry" /></label>
-          <div className="fp-muted">A correction is worked out from the bags left at the moment you approve, so a bag moved after counting started is not undone. Each one is saved as a Seed godown IN / OUT marked “physical count”.</div>
-          <div className="fp-row"><button className="fp-b" style={{ flex: 1 }} onClick={() => this.setState({ approving: false })}>Back</button><button className="fp-go" style={{ flex: 2 }} onClick={() => void this.approve()}>Approve count</button></div>
-          {s.cMsg && <div className="fp-muted" style={{ color: "#B42318" }}>{s.cMsg}</div>}
-        </div>
-      );
-    }
+    if (s.approving && owner) return <FloorReview key={c.id} id={c.id}
+      back={() => this.setState({ approving: false })}
+      done={(n, plan) => void this.approved(c, n, plan)} />;
     return (
       <div className="fp-card" style={{ border: "2px solid #B4610F" }}>
         <div className="fp-row" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 16 }}>📋 Count · {c.data.place}</b><span className="fp-pillst">{statusTxt}</span></div>
@@ -753,8 +735,11 @@ class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
         {s.cMsg && <div className="fp-muted" style={{ color: "#B42318" }}>{s.cMsg}</div>}
         <div className="fp-g2">
           {c.status === "counting" && <button className="fp-go" onClick={() => this.submitCount()} disabled={!sum.counted}>Send to owner</button>}
-          {owner && c.status !== "approved" && <button className="fp-go orange" style={{ height: 44 }} onClick={() => this.openApprove()} disabled={!sum.counted}>Approve…</button>}
-          <button className="fp-b" onClick={() => this.setState({ count: null, cSel: null })}>Close (keeps the count)</button>
+          {owner && c.status !== "approved" && <button className="fp-go orange" style={{ height: 44 }} onClick={() => this.openApprove()} disabled={!sum.counted}>Reconcile &amp; approve…</button>}
+          <button className="fp-b" onClick={() => {
+            if (this.cSaveT) { clearTimeout(this.cSaveT); this.cSaveT = null; this.persistCount(c, c.status); }
+            this.setState({ count: null, cSel: null });
+          }}>Close (keeps the count)</button>
           {owner && c.status !== "approved" && <button className="fp-b red" onClick={() => void this.deleteCount(c.id)}>Delete count</button>}
         </div>
         <div className="fp-muted">Started by {c.data.startedBy} · {c.date}. Counts save as you go; anyone can continue on another phone.</div>
