@@ -133,3 +133,25 @@ it.runIf(db)("loads the four owner panels and keeps dated supplier prices separa
  if(view==="buy")expect(d.prices.find((p:{name:string})=>p.name==="Test oil").vendors[0]).toMatchObject({rate:130,change:14});
  }
 });
+
+it.runIf(db)("matches the owner dashboard to the approved closing until a count changes",async()=>{
+  const {GET,POST}=await import("@/app/api/reports/closing/route");
+  const {reminders}=await import("@/lib/operationsServer");
+  const day="2025-01-02", now=Date.parse(day+"T14:00:00Z");
+  const url="http://localhost/api/reports/closing?date="+day;
+  const prior={date:"2025-01-01",kind:"SALE" as const,amountInr:50};
+  await prisma.registerEntry.createMany({data:[
+    {...prior,details:{split:{id:"AB",i:1},track:{payPending:true}}},
+    {...prior,paymentMode:"CREDIT",details:{split:{id:"AB",i:2}}},
+    {...prior,paymentMode:"CREDIT",amountInr:100.25},
+  ]});
+  const count=await prisma.dailyClosing.create({data:{date:day,session:"NIGHT",counterCashInr:100,systemCashInr:100}});
+  const {version,previous,report}=await (await GET(new NextRequest(url))).json();
+  expect(report.balance).toBe(100.25);
+  const approve=()=>POST(new NextRequest(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({version,previous,verified:"0",note:"Partial stock test"})}));
+  expect((await approve()).ok).toBe(true);
+  expect(await reminders(day,now)).toMatchObject({approved:true,revised:false,earlierPending:1});
+  await prisma.dailyClosing.update({where:{id:count.id},data:{counterCashInr:70}});
+  expect(await reminders(day,now)).toMatchObject({approved:false,revised:true,cash:{gap:-30}});
+  expect((await approve()).status).toBe(409);
+});

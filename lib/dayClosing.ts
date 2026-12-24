@@ -1,5 +1,7 @@
 import {
   CASH_GAP_THRESHOLD_INR,
+  computeProductTally,
+  type StockProductComputed,
   STOCK_PRODUCTS,
   STOCK_GAP_CHIP_THRESHOLD_KG,
 } from "./calculations";
@@ -7,7 +9,12 @@ import { groupBills, type SaleRow } from "./counterRecords";
 import { isTracked, payStatus, handoverOf } from "./counterTrack";
 import { paise } from "./inr";
 import { dayBalance } from "./jobWorkBalance";
-import { postedEntries, type RegisterKind, type Mode } from "./register";
+import {
+  postedEntries,
+  type RegisterEntryLike,
+  type RegisterKind,
+  type Mode,
+} from "./register";
 
 type Row = SaleRow & { kind: RegisterKind; paymentMode: Mode; updatedAt: Date };
 type Count = {
@@ -33,6 +40,13 @@ export function creditChange(kind: string, mode: string, amount: number) {
   if (mode !== "CREDIT") return 0;
   if (kind === "SALE_RETURN") return -paise(amount);
   return kind === "SALE" || kind === "FRESH_CRUSH" ? paise(amount) : 0;
+}
+
+export function postedCredit(rows: RegisterEntryLike[]) {
+  return postedEntries(rows).reduce(
+    (total, r) => total + creditChange(r.kind, r.paymentMode, r.amountInr),
+    0,
+  );
 }
 
 export function closingReview({
@@ -71,23 +85,47 @@ export function closingReview({
       );
   }
   const stock = STOCK_PRODUCTS.map((p) => {
-    const cells = night.map(
-      (c) =>
-        (c.stock as Record<string, { today?: number; gap?: number }> | null)?.[
-          p.key
-        ],
-    );
-    const cell = cells.find((c) => c != null);
-    const counted = typeof cell?.today === "number" ? cell.today : null;
-    const gap =
-      p.hasReportSale && counted !== null && typeof cell?.gap === "number"
-        ? cell.gap
-        : null;
+    const cell = night
+      .map(
+        (c) =>
+          (c.stock as Record<string, StockProductComputed> | null)?.[p.key],
+      )
+      .find((c) => typeof c?.today === "number" && Number.isFinite(c.today));
+    const counted = cell?.today ?? null;
+    const savedGap =
+      p.hasReportSale && typeof cell?.gap === "number" ? cell.gap : null;
+    // Legacy counts sometimes only retain the gap. Recompute when the original inputs are available.
+    const canRebuild =
+      cell &&
+      p.hasReportSale &&
+      typeof cell.yesterday === "number" &&
+      typeof cell.reportSale === "number";
+    const gap = canRebuild
+      ? (computeProductTally(
+          p,
+          counted,
+          cell.reportSale,
+          cell.yesterday,
+          cell.yesterdaySource,
+          cell,
+        ).gap ?? null)
+      : savedGap;
+    const inconsistent =
+      gap !== null &&
+      savedGap !== null &&
+      Math.round(gap * 1000) !== Math.round(savedGap * 1000);
+    if (inconsistent)
+      issues.push(
+        p.label +
+          " · saved stock difference disagrees with movements. Verify the tally.",
+      );
     return {
       name: p.label,
       counted,
       expected: gap === null ? null : Number(((counted ?? 0) + gap).toFixed(3)),
-      flag: gap !== null && Math.abs(gap) >= STOCK_GAP_CHIP_THRESHOLD_KG,
+      flag:
+        inconsistent ||
+        (gap !== null && Math.abs(gap) >= STOCK_GAP_CHIP_THRESHOLD_KG),
       compare: p.hasReportSale,
     };
   });

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { approvalError, closingReview, creditChange } from "../dayClosing";
+import {
+  approvalError,
+  closingReview,
+  postedCredit,
+  creditChange,
+} from "../dayClosing";
 
 const date = "2026-12-16";
 const at = new Date("2026-12-16T15:00:00Z");
@@ -160,4 +165,44 @@ describe("Night closing", () => {
     expect(approvalError({ ...report, issues: [] }, "0.01", "")).toBeTruthy();
     expect(approvalError(report, "0", "Stock pending")).toBe("");
   });
+});
+
+it("excludes pending split credit and nets posted receipts and refunds in paise", () => {
+  expect(
+    postedCredit([
+      {
+        ...row,
+        paymentMode: "CASH",
+        details: { split: { id: "AB", i: 1 }, track: { payPending: true } },
+      },
+      { ...row, paymentMode: "CREDIT", details: { split: { id: "AB", i: 2 } } },
+      { ...row, paymentMode: "CREDIT" },
+      { ...row, kind: "UDHAAR_IN", amountInr: 20.05 },
+      { ...row, kind: "SALE_RETURN", paymentMode: "CREDIT", amountInr: 10.01 },
+    ]),
+  ).toBe(7009);
+});
+it("checks reported sales and movements even when the stored gap is zero", () => {
+  const sf = {
+    today: 70,
+    yesterday: 100,
+    reportSale: 40,
+    stockAdded: 20,
+    stockOtherOut: 5,
+    gap: 0,
+  };
+  const r = closingReview({
+    ...empty,
+    counts: [
+      { ...cash, stock: { sf } },
+      { ...cash, createdAt: new Date(+at + 1), stock: { sf: { today: null } } },
+    ],
+  });
+  expect(r.stock[0]).toMatchObject({ expected: 75, counted: 70, flag: true });
+  expect(r.issues.join(" ")).toContain("disagrees");
+  const zero = closingReview({
+    ...empty,
+    counts: [{ ...cash, stock: { sf: { ...sf, today: 0, reportSale: 115 } } }],
+  });
+  expect(zero.stock[0]).toMatchObject({ expected: 0, counted: 0, flag: false });
 });

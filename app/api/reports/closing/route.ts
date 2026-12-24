@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
+import { loadClosing } from "@/lib/closingServer";
 import { NextRequest, NextResponse } from "next/server";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getUser, isValidDate, dayRange } from "@/lib/registerServer";
 import { businessDate } from "@/lib/register";
-import { approvalError, closingReview, creditChange } from "@/lib/dayClosing";
+import { approvalError } from "@/lib/dayClosing";
 import { writeAudit } from "@/lib/auditServer";
 
 export const dynamic = "force-dynamic";
@@ -14,85 +13,6 @@ const reply = (data: unknown, status = 200) =>
     headers: { "Cache-Control": "private, no-store" },
   });
 const fail = (error: string, status: number) => reply({ error }, status);
-
-async function load(tx: Prisma.TransactionClient, date: string) {
-  const { start, end } = dayRange(date);
-  const entries = await tx.registerEntry.findMany({
-    where: { date },
-    orderBy: { id: "asc" },
-  });
-  const prior = await tx.registerEntry.groupBy({
-    by: ["kind", "paymentMode"],
-    where: {
-      date: { lt: date },
-      OR: [
-        { kind: "UDHAAR_IN" },
-        {
-          paymentMode: "CREDIT",
-          kind: { in: ["SALE", "SALE_RETURN", "FRESH_CRUSH"] },
-        },
-      ],
-    },
-    _sum: { amountInr: true },
-  });
-  const counts = await tx.dailyClosing.findMany({
-    where: { date, session: "NIGHT" },
-    orderBy: { id: "asc" },
-  });
-  const expenses = await tx.expense.findMany({
-    where: { date },
-    orderBy: { id: "asc" },
-  });
-  const intake = await tx.jobWorkIntake.findMany({
-    where: { createdAt: { gte: start, lt: end } },
-    select: { id: true, seedKg: true, updatedAt: true },
-    orderBy: { id: "asc" },
-  });
-  const output = await tx.jobWorkDayOutput.findUnique({ where: { date } });
-  const report = closingReview({
-    date,
-    counts,
-    expenses,
-    output,
-    seed: Number(intake.reduce((n, r) => n + r.seedKg, 0).toFixed(3)),
-    openingCredit: prior.reduce(
-      (n, r) => n + creditChange(r.kind, r.paymentMode, r._sum.amountInr ?? 0),
-      0,
-    ),
-    rows: entries.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
-  });
-  const version = createHash("sha256")
-    .update(JSON.stringify([report, entries, counts, expenses, intake, output]))
-    .digest("hex");
-  const key = "night-close:" + date;
-  const last = await tx.auditLog.findFirst({
-    where: {
-      entity: "OwnerReview",
-      action: "APPROVE",
-      entityId: key,
-      isOwner: true,
-    },
-    orderBy: [{ at: "desc" }, { id: "desc" }],
-  });
-  const approval = last?.after as {
-    version: string;
-    verified: string;
-    note: string;
-  } | null;
-  return {
-    report,
-    version,
-    key,
-    previous: last?.id ?? "",
-    approved: approval?.version === version,
-    last: last && {
-      by: last.by,
-      at: last.at,
-      verified: approval?.verified,
-      note: approval?.note,
-    },
-  };
-}
 
 async function handle(req: NextRequest, save: boolean) {
   try {
@@ -111,7 +31,7 @@ async function handle(req: NextRequest, save: boolean) {
     const body = save ? await req.json().catch(() => null) : null;
     return await prisma.$transaction(
       async (tx) => {
-        const current = await load(tx, date);
+        const current = await loadClosing(tx, date);
         if (!save) return reply(current);
         if (
           body?.version !== current.version ||

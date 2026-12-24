@@ -126,7 +126,13 @@ describe("GET /api/barrels/register", () => {
     expect(j.data[0].declaredNetKg).toBeNull();
     expect(j.data[0].diffKg).toBeNull();
     expect(j.events).toEqual([]);
-    expect(JSON.stringify(j)).not.toContain("130"); // the rate never leaves the server for staff
+    // A timestamp can contain the digits 130. Check every field and value instead.
+    JSON.stringify(j, (key, value) => {
+      expect(key).not.toBe("rateInrPerKg");
+      expect(value).not.toBe(130);
+      expect(value).not.toBe("130");
+      return value;
+    });
   });
   it("gives the owner the supplier figure, the difference and the barrel's history", async () => {
     db.user = { name: "Sahil", role: "OWNER", isOwner: true };
