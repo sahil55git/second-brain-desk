@@ -1,4 +1,4 @@
-import { paymentWatch } from "./paymentWatch";
+import { loadClosing } from "./closingServer";
 import { prisma } from "./db";
 import { shiftDay } from "./ownerProfit";
 import { businessDate, postedEntries } from "./register";
@@ -207,56 +207,23 @@ export async function efficiency(today: string) {
   };
 }
 export async function reminders(today: string, now: number) {
-  const [config, enabled, history, night, approval, pending, sales, counts] =
-    await Promise.all([
-      preferences(),
-      featureOn("commandCentre"),
-      prisma.appSetting.findFirst({
-        where: { key: { startsWith: historyKey } },
-        orderBy: { updatedAt: "desc" },
-        select: { key: true },
-      }),
-      prisma.dailyClosing.findFirst({
-        where: {
-          date: today,
-          session: "NIGHT",
-          OR: [{ source: null }, { source: { not: "register-stock" } }],
-        },
-        select: { id: true },
-      }),
-      prisma.auditLog.findFirst({
-        where: {
-          entity: "OwnerReview",
-          action: "APPROVE",
-          entityId: "night-close:" + today,
-          isOwner: true,
-        },
-        select: { at: true },
-      }),
-      prisma.registerEntry.count({
-        where: {
-          date: { lte: today },
-          kind: "SALE",
-          details: { path: ["track", "payPending"], equals: true },
-        },
-      }),
-      prisma.registerEntry.findMany({
-        where: { date: today, kind: "SALE" },
-        select: {
-          id: true,
-          date: true,
-          kind: true,
-          amountInr: true,
-          paymentMode: true,
-          details: true,
-          createdAt: true,
-        },
-      }),
-      prisma.dailyClosing.findMany({
-        where: { date: { gte: shiftDay(today, -14), lte: today } },
-        select: { date: true, stock: true, createdAt: true },
-      }),
-    ]);
+  const [config, enabled, history, closing, counts] = await Promise.all([
+    preferences(),
+    featureOn("commandCentre"),
+    prisma.appSetting.findFirst({
+      where: { key: { startsWith: historyKey } },
+      orderBy: { updatedAt: "desc" },
+      select: { key: true },
+    }),
+    prisma.$transaction((tx) => loadClosing(tx, today), {
+      isolationLevel: "RepeatableRead",
+      timeout: 15000,
+    }),
+    prisma.dailyClosing.findMany({
+      where: { date: { gte: shiftDay(today, -14), lte: today } },
+      select: { date: true, stock: true, createdAt: true },
+    }),
+  ]);
   const stock = oilCoverage(
     counts.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
     today,
@@ -267,23 +234,15 @@ export async function reminders(today: string, now: number) {
     scheduled: enabled && config.scheduled,
     last: history?.key.slice(historyKey.length) ?? null,
     slot: managerTime(now).slot,
-    night: !!night,
-    approved: !!approval,
-    pending,
-    bills: paymentWatch(
-      sales.map((r) => ({
-        ...r,
-        createdAt: r.createdAt.toISOString(),
-        item: null,
-        itemLabel: null,
-        qty: null,
-        unit: null,
-        rateInr: null,
-        partyName: null,
-        notes: null,
-        createdByName: null,
-      })),
-    ),
+    approved: closing.approved,
+    revised: !!closing.last && !closing.approved,
+    cash: closing.report.cash,
+    issues: closing.report.issues,
+    products: closing.report.stock,
+    upi: closing.report.upi,
+    refunds: closing.report.refunds,
+    earlierPending: closing.earlierPending,
+    bills: closing.bills,
     low: stock
       .filter(
         (s) =>

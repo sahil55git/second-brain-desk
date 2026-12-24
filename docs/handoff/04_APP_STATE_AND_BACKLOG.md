@@ -3,6 +3,7 @@
 The older route map and PR history below are a November snapshot. Check main for later changes.
 
 ## December release notes
+- Owner operations → Today shows cash and stock differences, payment checks and closing changes. Review movements when saved gaps disagree. Pending split sales are excluded from opening credit. Compare receipts to bank records before approval.
 - Phases 23–25 and 27–28 · Reports → Owner operations. Purchasing uses current counts and reported sales. Supplier history includes tax. Review unlinked credit before follow-up. Compare complete batches only. Private reminders follow Daily Manager settings. Views refresh independently and retry on reconnect.
 - Phase 26 · Floor plan → Count stock → Reconcile and approve. Verify moved bags before selecting corrections. Refresh clears selections. Tanks are reference only. A changed count or linked stack balance requires another review.
 - Phase 22 · Reports → Daily profitability (/reports/profit). Owner-only operating estimate. Match exact SKU and unit or use a temporary rate. Include separate invoice and expense books only after checking for overlap.

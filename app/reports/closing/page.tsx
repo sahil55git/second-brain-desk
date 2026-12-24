@@ -313,7 +313,19 @@ export default function Closing() {
                       {s.name}
                     </td>
                     <td>{s.compare ? (s.expected ?? "—") : "Count only"}</td>
-                    <td>{s.counted ?? "—"}</td>
+                    <td>
+                      {s.counted ?? "—"}
+                      {s.counted !== null &&
+                        s.expected !== null &&
+                        s.counted !== s.expected && (
+                          <div className="nr-alert">
+                            {Number(
+                              Math.abs(s.counted - s.expected).toFixed(3),
+                            )}{" "}
+                            kg {s.counted < s.expected ? "short" : "extra"}
+                          </div>
+                        )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

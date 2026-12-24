@@ -1,3 +1,4 @@
+import {loadClosing} from "./closingServer";
 import { prisma } from "./db";
 import { loadYear } from "./aiServer";
 import { dayRange } from "./registerServer";
@@ -52,7 +53,7 @@ export async function ownerReview(days:number,username:string,now=Date.now()){
  .filter(p=>p.status!=="cancelled"&&p.status!=="done").map(p=>({no:p.no,supplier:p.supplier,due:p.dueDate,status:p.status,lines:p.lines.map(l=>({item:l.item,left:l.left,unit:l.unit}))}));
  const watch=anomalies({...posted,register:posted.register.filter(r=>r.kind!=="SALE"||r.unit==="kg")},today,{days}).filter(x=>x.area!=="Cash short");
  const machine=machineReport(posted,machines,from);
- return {nightApproved:!!closed,today,from,days,username,watch,machine,at:new Date(now).toISOString(),market,ask,orders,tasks,work,plans,notes,local,open,
+ return {nightApproved:closed ? (await prisma.$transaction(tx=>loadClosing(tx,today),{isolationLevel:"RepeatableRead",timeout:15000})).approved : false,today,from,days,username,watch,machine,at:new Date(now).toISOString(),market,ask,orders,tasks,work,plans,notes,local,open,
   own,branches,report,view,kg:kgRows(d.register,from,today),lots:production(d,from,today)};
 }
 export type Review=Awaited<ReturnType<typeof ownerReview>>;

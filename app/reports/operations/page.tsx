@@ -5,10 +5,10 @@ import { orderQty } from "@/lib/operationsDay";
 import styles from "./page.module.css";
 
 const tabs = {
-  today: "☀ Today",
-  buy: "▤ Buying",
-  credit: "₹ Credit",
-  mill: "⚙ Mill",
+  today: "Today",
+  buy: "Buying",
+  credit: "Credit",
+  mill: "Mill",
 };
 type View = keyof typeof tabs;
 const n = (v: number | null) =>
@@ -341,8 +341,10 @@ export default function Operations() {
   return (
     <main className={styles.desk}>
       <header>
-        <a href="/reports">← Reports</a>
-        <h1>Owner operations</h1>
+        <div className={styles.row}>
+          <h1>Owner operations</h1>
+          <a href="/reports">Reports ↗</a>
+        </div>
         <nav>
           {(Object.keys(tabs) as View[]).map((k) => (
             <button
@@ -376,75 +378,143 @@ export default function Operations() {
           {error}
         </p>
       )}
-      {d?.view === "today" && (
-        <>
-          <section>
-            <h2>Today’s checks</h2>
-            <article>
-              <a href="/reports/closing">↗ Day closing</a>
-              <p>
-                {d.night
-                  ? "Night cash count recorded"
-                  : "Night cash count missing"}{" "}
-                ·{" "}
-                {d.approved
-                  ? "Approval recorded. Check for later edits."
-                  : "Owner review pending"}
-              </p>
-            </article>
-            <article>
-              <a href="/register/cashier">↗ Payments</a>
-              <p>
-                {d.pending} bills marked payment pending. Verify receipts before
-                releasing oil.
-              </p>
-              <details>
-                <summary>
-                  Today · {d.bills.length} counter bills to verify
-                </summary>
-                {d.bills.map((b, i) => (
-                  <p key={i}>
-                    #{b.no} · {money(b.due / 100)} · {b.reason}
-                  </p>
-                ))}
-              </details>
-              <button onClick={() => choose("credit")}>
-                ₹ Review customer balances
-              </button>
-            </article>
-            <article>
-              <h3>Stock checks</h3>
-              <p className={styles.warn}>
-                {d.low.length
-                  ? "Low or empty · " + d.low.join(", ")
-                  : "No low-stock flags on current counts"}
-              </p>
-              {d.missing.length > 0 && (
-                <p>Count today · {d.missing.join(", ")}</p>
-              )}
-              <button onClick={() => choose("buy")}>▤ Plan purchases</button>
-            </article>
-          </section>
-          <section>
-            <h2>Private owner summaries</h2>
-            <p>
-              {d.scheduled
-                ? "Schedule enabled"
-                : "Schedule paused or Command Centre disabled"}{" "}
-              · Last saved {d.last?.replace(":", " · ") ?? "—"}
-            </p>
-            <p>
-              Morning, midday and evening checks run on the existing schedule.
-              Review stock limits, payments and closing reminders in Daily
-              Manager.
-            </p>
-            <a href="/command/manager">↗ Summaries and alert settings</a>
-          </section>
-        </>
-      )}
+      {d?.view === "today" && <Today d={d} />}
       {d?.view === "buy" && <Buying key={d.today} d={d} />}
       {d?.view === "credit" && <Credit d={d} />}
       {d?.view === "mill" && <Mill d={d} />}
     </main>
+  );
+}
+
+function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
+  const { cash, products } = d;
+  const missing = products.filter((p) => p.counted === null).length;
+  const incomplete = products.filter(
+    (p) => p.compare && p.counted !== null && p.expected === null,
+  ).length;
+  const differences = products.filter(
+    (p) => p.flag || (p.expected !== null && p.counted !== p.expected),
+  ).length;
+  const status = [
+    differences && differences + " to check",
+    missing && missing + " missing",
+    incomplete && incomplete + " incomplete",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <section className={styles.checks}>
+      <div className={styles.row}>
+        <h2 className={d.revised ? styles.warn : undefined}>
+          {d.approved
+            ? "Closing approved"
+            : d.revised
+              ? "Figures changed"
+              : "Closing pending"}
+        </h2>
+        <a href="/reports/closing">{d.revised ? "Recheck" : "Day closing"} ↗</a>
+      </div>
+      <details>
+        <summary>
+          Cash ·{" "}
+          <span className={!cash || cash.gap ? styles.warn : undefined}>
+            {!cash
+              ? "Count needed"
+              : cash.gap
+                ? money(Math.abs(cash.gap)) +
+                  (cash.gap < 0 ? " short" : " extra")
+                : "Matches saved total"}
+          </span>
+        </summary>
+        {cash && (
+          <p>
+            Expected {money(cash.expected)} · Counted {money(cash.counted)}
+          </p>
+        )}
+        <a href="/cash">Check cash tally ↗</a>
+      </details>
+      <details>
+        <summary>
+          Stock ·{" "}
+          <span className={status ? styles.warn : undefined}>
+            {status || "Counts complete"}
+          </span>
+        </summary>
+        {d.missing.length > 0 && <p>No count today · {d.missing.join(", ")}</p>}
+        <h3>Night counts</h3>
+        {products.map((p) => {
+          const diff =
+            p.expected === null || p.counted === null
+              ? null
+              : Number((p.counted - p.expected).toFixed(3));
+          return (
+            <div key={p.name} className={styles.product}>
+              <strong>{p.name}</strong>
+              <p>
+                {p.counted === null
+                  ? "Count needed"
+                  : n(p.counted) + " kg counted"}
+                {p.compare
+                  ? " · " +
+                    (p.expected === null
+                      ? "Expected unknown"
+                      : n(p.expected) + " kg expected")
+                  : " · Count only"}
+              </p>
+              {diff !== null && diff !== 0 && (
+                <p className={styles.warn}>
+                  {n(Math.abs(diff))} kg{" "}
+                  {diff < 0
+                    ? "short · Possible unrecorded stock movement"
+                    : "extra"}
+                </p>
+              )}
+            </div>
+          );
+        })}
+        <a href="/stock">Check stock tally ↗</a>
+      </details>
+      <details>
+        <summary>
+          Payments ·{" "}
+          <span className={d.bills.length ? styles.warn : undefined}>
+            {d.bills.length ? d.bills.length + " to verify" : "None flagged today"}
+          </span>
+        </summary>
+        <p>
+          Register UPI receipts {money(d.upi)} · Refunds {money(d.refunds)}
+        </p>
+        <p>Confirm receipts against the bank before releasing oil.</p>
+        {d.bills.map((b, i) => (
+          <p key={i}>
+            #{b.no} · {money(b.due / 100)} · {b.reason}
+          </p>
+        ))}
+        <a href="/register/cashier">Check payments ↗</a>
+      </details>
+      {d.earlierPending > 0 && (
+        <p className={styles.warn}>
+          <a href="/register/cashier">
+            Earlier payments pending · {d.earlierPending} ↗
+          </a>
+        </p>
+      )}
+      {d.low.length > 0 && (
+        <p className={styles.warn}>Low or empty · {d.low.join(", ")}</p>
+      )}
+      {!!d.issues.length && (
+        <details>
+          <summary>Closing notes ({d.issues.length})</summary>
+          {d.issues.map((issue) => (
+            <p key={issue}>{issue}</p>
+          ))}
+        </details>
+      )}
+      <div className={styles.row}>
+        <a href="/command/manager">Daily Manager ↗</a>
+        <span>Schedule {d.scheduled ? "on" : "off"}</span>
+      </div>
+      {d.last && <small>Last summary {d.last.replace(":", " · ")}</small>}
+    </section>
   );
 }

@@ -1,4 +1,6 @@
 .desk {
+  background: #edf4f2;
+  min-height: 100vh;
   max-width: 940px;
   margin: auto;
   padding: 16px 14px 130px;
@@ -123,5 +125,65 @@
   }
   .desk section {
     padding: 12px;
+  }
+}
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+.row a,
+.checks details a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.row h1,
+.row h2 {
+  margin: 0;
+}
+.desk nav {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+.desk nav button {
+  padding: 4px 0;
+  font-size: 15px;
+}
+.desk header {
+  padding: 10px 12px;
+}
+.line {
+  padding: 4px 0;
+  background: transparent;
+  border: none;
+  margin: 4px 0;
+  font-size: 14px;
+}
+.desk .checks {
+  margin-top: 0;
+}
+.checks details {
+  padding: 4px 12px;
+}
+.checks summary {
+  min-height: 44px;
+}
+.product {
+  padding: 8px 0;
+  border-top: 1px solid #cfdfdb;
+}
+.product p {
+  margin: 0;
+}
+@media (max-width: 400px) {
+  .desk {
+    padding: 8px 8px 110px;
+  }
+  .row h1 {
+    font-size: 20px;
   }
 }
