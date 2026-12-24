@@ -1,0 +1,127 @@
+.desk {
+  max-width: 940px;
+  margin: auto;
+  padding: 16px 14px 130px;
+  line-height: 1.5;
+  color: #153c3b;
+  overflow-wrap: anywhere;
+}
+.desk header {
+  border-radius: 20px;
+  background: #103f40;
+  color: #fff;
+  padding: 20px;
+}
+.desk h1 {
+  font-size: clamp(23px, 5vw, 34px);
+  letter-spacing: -0.025em;
+  font-weight: 750;
+  margin: 10px 0 18px;
+}
+.desk nav,
+.grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.desk button,
+.desk input {
+  font: inherit;
+  min-height: 46px;
+  background: white;
+  border: 1px solid #a6c3bd;
+  color: #114644;
+  padding: 9px 12px;
+  border-radius: 11px;
+  max-width: 100%;
+  font-weight: 600;
+}
+.desk button {
+  cursor: pointer;
+}
+.desk nav button {
+  border-color: #477774;
+  background: #205554;
+  color: white;
+}
+.desk button[aria-pressed="true"] {
+  background: #f9d894;
+  color: #35290c;
+}
+.desk section,
+.line,
+.desk p[role="alert"] {
+  background: #fff;
+  padding: 16px;
+  border: 1px solid #cfdfdb;
+  border-radius: 16px;
+  margin-top: 12px;
+}
+.desk article,
+.desk details {
+  padding: 14px;
+  border-radius: 12px;
+  background: #f0f7f5;
+  margin: 8px 0;
+}
+.desk summary {
+  font-weight: 650;
+  cursor: pointer;
+  padding: 10px 0;
+}
+.desk a {
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.desk h2 {
+  font-size: 21px;
+  font-weight: 750;
+  margin-bottom: 8px;
+}
+.desk h3 {
+  font-size: 17px;
+  font-weight: 700;
+}
+.desk p {
+  margin: 8px 0;
+  color: #3e5958;
+}
+.desk .warn {
+  color: #913e0c;
+  font-weight: 600;
+}
+.line,
+.desk label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 15px;
+}
+.desk label input {
+  width: 112px;
+}
+.desk label {
+  margin: 12px 0;
+}
+@media (min-width: 650px) {
+  .desk nav {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 649px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .desk header {
+    padding: 14px;
+  }
+  .desk button {
+    padding: 8px;
+  }
+  .desk section {
+    padding: 12px;
+  }
+}

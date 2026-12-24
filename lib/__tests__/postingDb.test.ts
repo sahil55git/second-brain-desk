@@ -121,3 +121,15 @@ it.runIf(db)("prices a register sale from the latest applicable purchase day onl
  expect(r.status).toBe(200);
  expect((await r.json()).products[0].buy).toMatchObject({rate:116,date:"2026-01-02"});
 });
+
+it.runIf(db)("loads the four owner panels and keeps dated supplier prices separate by unit",async()=>{
+ const {GET}=await import("@/app/api/reports/operations/route");
+ for(const view of ["today","buy","credit","mill"]){
+ const res=await GET(new NextRequest("http://localhost/api/reports/operations?view="+view));
+ expect(res.status).toBe(200);
+ expect(res.headers.get("cache-control")).toContain("no-store");
+ const d=await res.json();
+ expect(d.view).toBe(view);
+ if(view==="buy")expect(d.prices.find((p:{name:string})=>p.name==="Test oil").vendors[0]).toMatchObject({rate:130,change:14});
+ }
+});
