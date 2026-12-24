@@ -32,3 +32,12 @@ it("sends only aggregated numbers and alert codes to optional providers",()=>{
  expect(text).not.toContain("internal");
  expect(JSON.parse(text).alerts.missingOutput).toBe(1);
 });
+
+it("distinguishes a recorded drawer count from a night approval",()=>{
+ const v=sample();
+ v.view.facts.latestCount=100;
+ v.nightApproved=false;
+ expect(priorities(v,defaults,"Evening").some(x=>x.code==="nightReview")).toBe(true);
+ v.nightApproved=true;
+ expect(priorities(v,defaults,"Evening").some(x=>x.code==="nightReview")).toBe(false);
+});

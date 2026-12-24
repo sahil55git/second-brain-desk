@@ -1,3 +1,4 @@
+import {paymentWatch} from "./paymentWatch";
 import { attentionList, cashReport, salesReport, udhaarReport, expenseReport, jobWorkReport, type BizData } from "./bizReports";
 import { businessDate, postedEntries } from "./register";
 import { STOCK_PRODUCTS, type StockProductEntry } from "./calculations";
@@ -41,26 +42,13 @@ export function ownerBrief(data: BizData, today: string, rows: MandiRow[], now =
   const expenses = expenseReport(d,span).total;
   const week = salesReport(d,{from:offset(today,-7),to:offset(today,-1)});
   const prior = salesReport(d,{from:offset(today,-14),to:offset(today,-8)});
-  // Prefer the latest reported sale for each completed date. Tank drops may include transfers.
-  const counts = d.closings.filter(c=>c.stock && c.date<=today).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
-  const since = offset(today,-14);
-  const stock = STOCK_PRODUCTS.filter(p=>p.key!=="teapowder").map(p=>{
-    let kg:number|null=null, date:string|null=null;
-    const salesByDay = new Map<string,number>();
-    for (const c of counts) {
-      const cell = (c.stock as Record<string, StockProductEntry>)[p.key];
-      if (typeof cell?.today==="number" && (!date || c.date>date)) { kg=cell.today; date=c.date; }
-      if (p.hasReportSale && c.date>=since && c.date<today && typeof cell?.reportSale==="number" && cell.reportSale>=0 && !salesByDay.has(c.date)) salesByDay.set(c.date,cell.reportSale);
-    }
-    const avg = salesByDay.size ? Array.from(salesByDay.values()).reduce((a,b)=>a+b,0)/salesByDay.size : null;
-    return {name:p.label,date,kg,observations:salesByDay.size,perDay:avg===null?null:Math.round(avg*100)/100,
-      days:date===today && kg!==null && kg>=0 && avg && avg>0 ? Math.floor(kg/avg):null};
-  });
+  const stock = oilCoverage(d.closings,today);
   const alerts = attentionList(d,today,now).filter(a=>a.severity!=="info");
   const seed = mandiSignals(rows.filter(r=>COMMODITIES.includes(r.commodity) && dated(r.date,today) && r.modalQtl>0 && r.variety!=="manual"),COMMODITIES)
     .map(m=>({commodity:m.commodity,date:m.latestDate,rupeesPerQuintal:m.latest,average30:m.avg30,markets:m.markets}));
   const jobs = jobWorkReport(d,span,now);
-  const facts = {today, counterGross:sales.counterTotal, invoiceGross:sales.invoiceTotal, jobIntakes:jobs.intakes, seedKg:jobs.seedKg, overdueJobs:jobs.overdue, netSales:sales.total, returns:sales.refundTotal, expenses, cashIn:cash.cashIn, cashOut:cash.cashOut, upiIn:cash.upiIn, latestCount:cash.counts[0]?.counter??null,
+  const verifyBills=paymentWatch(data.register.filter(x=>x.date===today&&x.kind==="SALE").map(r=>({...r,createdByName:null}))).length;
+  const facts = {today,verifyBills, counterGross:sales.counterTotal, invoiceGross:sales.invoiceTotal, jobIntakes:jobs.intakes, seedKg:jobs.seedKg, overdueJobs:jobs.overdue, netSales:sales.total, returns:sales.refundTotal, expenses, cashIn:cash.cashIn, cashOut:cash.cashOut, upiIn:cash.upiIn, latestCount:cash.counts[0]?.counter??null,
     systemAtCount:cash.counts[0]?.system??null, cashFlags:cash.mismatches, outstanding:debt.outstanding, heldLines:held.length,
     heldValue:Math.round(held.reduce((n,e)=>n+e.amountInr,0)*100)/100, lastSeven:week.total, previousSeven:prior.total,
     stock, seed, critical:alerts.filter(a=>a.severity==="critical").length, cautions:alerts.filter(a=>a.severity==="caution").length};
@@ -77,4 +65,23 @@ export function ownerBrief(data: BizData, today: string, rows: MandiRow[], now =
     ...seed.map(m=>m.commodity+" seed "+rupees(m.rupeesPerQuintal)+"/qtl · "+m.date)
   ].filter(Boolean).join("\n");
   return {facts, brief, alerts, collections:debt.rows.filter(r=>r.balance>0).slice(0,5)};
+}
+
+export function oilCoverage(closings:{date:string;createdAt:string;stock:unknown}[],today:string){
+  // Prefer the latest reported sale for each completed date. Tank drops may include transfers.
+  const counts = closings.filter(c=>c.stock && c.date<=today).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  const since = offset(today,-14);
+  const stock = STOCK_PRODUCTS.filter(p=>p.key!=="teapowder").map(p=>{
+    let kg:number|null=null, date:string|null=null;
+    const salesByDay = new Map<string,number>();
+    for (const c of counts) {
+      const cell = (c.stock as Record<string, StockProductEntry>)[p.key];
+      if (typeof cell?.today==="number" && (!date || c.date>date)) { kg=cell.today; date=c.date; }
+      if (p.hasReportSale && c.date>=since && c.date<today && typeof cell?.reportSale==="number" && cell.reportSale>=0 && !salesByDay.has(c.date)) salesByDay.set(c.date,cell.reportSale);
+    }
+    const avg = salesByDay.size ? Array.from(salesByDay.values()).reduce((a,b)=>a+b,0)/salesByDay.size : null;
+    return {name:p.label,date,kg,observations:salesByDay.size,perDay:avg===null?null:Math.round(avg*100)/100,
+      days:date===today && kg!==null && kg>=0 && avg && avg>0 ? Math.floor(kg/avg):null};
+  });
+  return stock;
 }

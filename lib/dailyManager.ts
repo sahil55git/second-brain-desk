@@ -33,6 +33,7 @@ export function priorities(v:Review,config:Settings,slot:Slot|null){
   add("Urgent","Accounts","cash","Reconcile the flagged cash count",
    c.session+" · expected "+rupees(c.system)+", counted "+rupees(c.counter)+" · "+rupees(Math.abs(c.diff))+(c.diff>0?" short":" extra"),c.id);
  }
+ if(f.verifyBills>0)add("Check today","Accounts","verifyBills","Check cash and UPI confirmations",f.verifyBills+" counter bills need review in Owner operations. Match receipts before collecting again.");
  if(f.heldLines)add("Urgent","Exceptions","held","Verify payment before releasing oil",
    f.heldLines+" unconfirmed sale lines · "+rupees(f.heldValue)+" excluded from posted sales.");
  for(const m of v.report.movements.filter(x=>!x.candidates.length)){
@@ -49,6 +50,8 @@ export function priorities(v:Review,config:Settings,slot:Slot|null){
  }
  if(old.length)add("Follow up","Purchasing","missing","Update missing oil counts",old.join(", ")+". No current cover assumed.");
  if(slot==="Evening"&&f.latestCount===null)add("Check today","Accounts","closing","Record the cash count","No drawer count is recorded today.");
+ if(slot==="Evening"&&v.nightApproved===false&&f.latestCount!==null)
+  add("Check today","Accounts","nightReview","Review the night closing","A drawer count exists. Check the night tally and owner approval in Day closing.");
  for(const a of v.view.alerts){
   if(a.area==="Cash")continue;
   const stock=a.area==="Stock tally",job=a.id.startsWith("jwm-");

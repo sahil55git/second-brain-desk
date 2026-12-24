@@ -50,7 +50,7 @@ export default function OwnerDesk() {
   return <>
     <div className="owner" style={ops?{paddingBottom:0}:undefined}>
       <header><div><small>MAHADEV TRADERS  /  BIDAR</small><h1>Owner desk</h1></div>
-        <nav><a href="/command/mobile">▣ Mobile view</a><a href="/">⌂ Home</a><a href="/command/manager">☀ Daily manager</a><a href="/command/review">▦ Business review</a><button onClick={()=>setOps(!ops)}>{ops?"◀ Daily brief":"▦ Operations"}</button>
+        <nav><a href="/reports/operations">▤ Owner operations</a><a href="/command/mobile">▣ Mobile view</a><a href="/">⌂ Home</a><a href="/command/manager">☀ Daily manager</a><a href="/command/review">▦ Business review</a><button onClick={()=>setOps(!ops)}>{ops?"◀ Daily brief":"▦ Operations"}</button>
         {!ops && <button disabled={busy} onClick={()=>void load()}>↻ {busy?"Working…":"Refresh"}</button>}</nav></header>
       {!ops && <><div role="status">{notice || (view?"Updated "+new Date(view.at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})+" IST":busy?"Loading records…":"")}</div>
       {view && f && <>
