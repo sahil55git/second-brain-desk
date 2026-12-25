@@ -60,5 +60,8 @@ it.runIf(db)("keeps staff, supervisor and owner changes separate and logs decisi
   expect((await opening(req({openings:{[date]:600}}))).status).toBe(403);
   await prisma.user.update({where:{id:staff.id},data:{active:false}});
   expect((await save(req(sale))).status).toBe(403);
+  const {POST:batch}=await import("@/app/api/manufacturing/route");
+  expect((await batch(req({barrel:"CI denied",clientId:"cblocked34"}))).status).toBe(403);
+  expect(await prisma.clientOp.count({where:{id:"cblocked34"}})).toBe(0);
   expect(await prisma.registerEntry.findUnique({where:{id:row.id}})).toMatchObject({amountInr:950});
 },30000);

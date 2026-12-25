@@ -6,10 +6,10 @@
 // The id is the table's primary key, so two tries arriving together cannot both win.
 import { prisma } from "@/lib/db";
 
-export type Claim = "new" | "duplicate" | "none";
+export type Claim = "new" | "duplicate" | "none" | "unavailable";
 const ID = /^c[a-z0-9]{6,30}$/;
 
-/** "none" = no usable clientId, or the table is not there yet: carry on without the guard. */
+/** "none" = no usable clientId, for clients without offline replay. */
 export async function claimOp(clientId: unknown, kind: string): Promise<Claim> {
   if (typeof clientId !== "string" || !ID.test(clientId)) return "none";
   try {
@@ -18,7 +18,7 @@ export async function claimOp(clientId: unknown, kind: string): Promise<Claim> {
   } catch (e) {
     const code = (e as { code?: string })?.code;
     if (code === "P2002") return "duplicate";
-    return "none";
+    return "unavailable";
   }
 }
 
@@ -30,4 +30,21 @@ export async function releaseOp(clientId: unknown): Promise<void> {
   } catch {
     /* nothing to free */
   }
+}
+
+
+// A retry can observe an ID only after the associated row and audit record commit.
+export async function createOnce<T extends {id:string}>(id:unknown,kind:string,save:(tx:import("@prisma/client").Prisma.TransactionClient)=>Promise<T>) {
+ return prisma.$transaction(async tx=>{
+  if(id!=null){
+    if(typeof id!=="string"||!ID.test(id))throw new Error("Invalid replay ID");
+    const claim=await tx.clientOp.createMany({data:[{id,kind}],skipDuplicates:true});
+    if(!claim.count){
+      const previous=await tx.clientOp.findUnique({where:{id}});
+      if(previous?.kind!==kind)throw new Error("Replay ID conflict");
+      return null;
+    }
+  }
+  return save(tx);
+ });
 }

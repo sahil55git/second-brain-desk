@@ -1,3 +1,4 @@
+import {recordEvent} from "./deviceLog";
 // Saving without internet, for the Job-work desk, Manufacturing and barrel weighing (typed
 // weights). An entry that cannot reach the server is kept on this phone / computer and sent
 // when the internet is back, in the order it was made.
@@ -63,22 +64,35 @@ export function enqueue(q: OutItem[], item: OutItem): { queue: OutItem[]; full: 
 }
 
 // ---------------------------------------------------------------- browser side
-const read = <T,>(key: string): T[] => {
-  try {
-    const v = JSON.parse(window.localStorage.getItem(key) || "[]");
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
-  }
-};
-const write = (key: string, v: unknown[]) => {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(v));
-  } catch {
-    /* storage full: handled by the caller through `full` */
-  }
+function loadList<T>(key:string):T[]{
+ const rows=JSON.parse(window.localStorage.getItem(key)??"[]");
+ if(!Array.isArray(rows)||rows.some(row=>!row||typeof row.id!=="string")) throw Error("Invalid offline records");
+ return rows;
+}
+export function storageProblem(){
+ try {loadList(OUT_KEY);loadList(REFUSED_KEY);return false;}catch{return true;}
+}
+const read=<T,>(key:string):T[]=>{try{return loadList<T>(key)}catch{return []}};
+function write(key:string,rows:unknown[]){
+ try{
+  loadList(key);
+  const value=JSON.stringify(rows);
+  window.localStorage.setItem(key,value);
+  if(window.localStorage.getItem(key)!==value)throw Error("Verification failed");
   window.dispatchEvent(new CustomEvent(OUT_EVENT));
-};
+  return true;
+ } catch{recordEvent("Device storage failure");return false}
+}
+async function send(url:string,method:string,body:string){
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),15000);
+ try{
+  const res=await fetch(url,{method,body,headers:{"Content-Type":"application/json"},signal:controller.signal,cache:"no-store",redirect:"error"});
+  const reply=await res.json().catch(()=>null);
+  if(res.ok && !(reply?.data || reply?.duplicate===true))throw Error("Unconfirmed response");
+  return {status:res.status,reply};
+ }finally{clearTimeout(timer)}
+}
 export const outbox = (): OutItem[] => (typeof window === "undefined" ? [] : read<OutItem>(OUT_KEY));
 export const outboxRefused = (): OutRefused[] => (typeof window === "undefined" ? [] : read<OutRefused>(REFUSED_KEY));
 export const dismissRefused = (id: string) => write(REFUSED_KEY, outboxRefused().filter((r) => r.id !== id));
@@ -95,7 +109,8 @@ export async function outboxSend<T = unknown>(o: { desk: OutDesk; label: string;
   const keep = (): SendResult<T> => {
     const r = enqueue(outbox(), { id, desk: o.desk, label: o.label, url: o.url, method, body, at: Date.now() });
     if (r.full) throw new Error(`${OUT_MAX} entries are already waiting for the internet. Connect before entering more.`);
-    write(OUT_KEY, r.queue);
+    if (!write(OUT_KEY,r.queue)) throw Error("Device storage failed. Check saved records before retrying. Keep app data.");
+    recordEvent("Offline save waiting");
     return { queued: true };
   };
   // earlier entries first, so things arrive in the order they were made
@@ -104,18 +119,11 @@ export async function outboxSend<T = unknown>(o: { desk: OutDesk; label: string;
     if (outbox().length) return keep();
   }
   if (typeof navigator !== "undefined" && !navigator.onLine) return keep();
-  let res: Response;
-  try {
-    res = await fetch(o.url, { method, headers: { "Content-Type": "application/json" }, body, cache: "no-store" });
-  } catch {
-    return keep();
-  }
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (verdict(res.status) === "wait" && res.status !== 401) return keep(); // server trouble: keep it safe on the device
-    throw new Error(j.error || `Could not save (${res.status}).`);
-  }
-  return { queued: false, data: j as T };
+  let response;
+  try {response=await send(o.url,method,body);}catch{return keep();}
+  if(verdict(response.status)==="wait")return keep();
+  if(verdict(response.status)==="refused")throw Error(response.reply?.error||"Entry refused.");
+  return {queued:false,data:response.reply as T};
 }
 
 let flushing = false;
@@ -132,17 +140,18 @@ export async function flushOutbox(): Promise<number> {
       let status: number | "network";
       let error = "";
       try {
-        const res = await fetch(it.url, { method: it.method, headers: { "Content-Type": "application/json" }, body: it.body, cache: "no-store" });
-        status = res.status;
-        if (!res.ok) error = (await res.json().catch(() => ({}))).error || `Refused (${res.status}).`;
+        const result=await send(it.url,it.method,it.body);
+        status=result.status;
+        error=result.reply?.error||"Refused ("+status+").";
       } catch {
         status = "network";
       }
       const v = verdict(status);
       if (v === "wait") break;
-      write(OUT_KEY, outbox().filter((x) => x.id !== it.id));
-      if (v === "sent") sent++;
-      else write(REFUSED_KEY, [...outboxRefused(), { id: it.id, desk: it.desk, label: it.label, error, at: it.at }].slice(-50));
+      if(v==="refused")recordEvent("Entry refused");
+      if(v==="refused"&&!write(REFUSED_KEY,[...outboxRefused().filter(r=>r.id!==it.id),{id:it.id,desk:it.desk,label:it.label,error,at:it.at}].slice(-50)))break;
+      if(!write(OUT_KEY,outbox().filter(x=>x.id!==it.id)))break;
+      if(v==="sent")sent++;
     }
   } finally {
     flushing = false;

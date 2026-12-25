@@ -69,7 +69,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Number of barrels must be 1 to ${MAX_BARRELS_PER_LOT}.` }, { status: 400 });
 
   // a tap sent twice (double tap, or a retry after a lost reply) must not start a second lot
-  if ((await claimOp(body.clientId, "barrel.lot")) === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
+  const replay = await claimOp(body.clientId, "barrel.lot");
+  if (replay === "unavailable") return NextResponse.json({ error: "Cannot check for duplicates. Retry with the same device." }, { status: 503 });
+  if (replay === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
 
   const result = await safeDbCall(async () => {
     let partyId: string | null = str(body.partyId, 40);

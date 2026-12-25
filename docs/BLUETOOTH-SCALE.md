@@ -10,7 +10,7 @@ Open **Live Scales** → **Bluetooth scale**.
 ## Set-up, once per device
 
 **Android app (Mahadev Desk 1.3 or newer)**
-1. Switch the scale on. Pair it in Android **Settings → Bluetooth** (PIN is usually `1234` or `0000`).
+1. Switch the scale on. Pair it in Android **Settings → Bluetooth** (iScale S-18 PIN `0111`. Check the device label for other models).
 2. In the app: Live Scales → **Choose scale** → tap the scale. Allow "Nearby devices" if asked.
 
 **Computer (Chrome or Edge)**

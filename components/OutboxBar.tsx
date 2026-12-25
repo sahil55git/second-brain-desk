@@ -4,7 +4,7 @@
 // how many are waiting, a Send now button, and any entry the server refused with its reason.
 // Shows nothing when there is nothing waiting and nothing refused.
 import { useCallback, useEffect, useState } from "react";
-import { dismissRefused, flushOutbox, outbox, outboxRefused, OUT_EVENT, type OutItem, type OutRefused } from "@/lib/outbox";
+import { storageProblem, dismissRefused, flushOutbox, outbox, outboxRefused, OUT_EVENT, type OutItem, type OutRefused } from "@/lib/outbox";
 
 const DESK: Record<string, string> = { jobwork: "Job-work", mfg: "Manufacturing", barrels: "Barrels" };
 const hm = (t: number) => new Date(t).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
@@ -14,9 +14,11 @@ export default function OutboxBar() {
   const [refused, setRefused] = useState<OutRefused[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [broken,setBroken]=useState(false);
   const [online, setOnline] = useState(true);
 
   const refresh = useCallback(() => {
+    setBroken(storageProblem());
     setWaiting(outbox());
     setRefused(outboxRefused());
     setOnline(typeof navigator === "undefined" ? true : navigator.onLine);
@@ -35,6 +37,9 @@ export default function OutboxBar() {
     refresh();
     const onOnline = () => void send();
     window.addEventListener(OUT_EVENT, refresh);
+    const resume=()=>{if(!document.hidden && outbox().length)void send()};
+    document.addEventListener("visibilitychange",resume);
+    window.addEventListener("storage",refresh);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", refresh);
     // try on load and every 30 s while something is waiting (the "online" event is not reliable on every phone)
@@ -44,12 +49,15 @@ export default function OutboxBar() {
     }, 30000);
     return () => {
       window.removeEventListener(OUT_EVENT, refresh);
+      document.removeEventListener("visibilitychange",resume);
+      window.removeEventListener("storage",refresh);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", refresh);
       window.clearInterval(t);
     };
   }, [refresh, send]);
 
+  if(broken)return <div role="alert" className="bg-red-100 p-3 text-red-950">⚠ Offline storage unreadable. Keep app data and call the owner. · ಡೇಟಾ ಅಳಿಸಬೇಡಿ. ಮಾಲೀಕರನ್ನು ಕರೆಸಿ.</div>;
   if (!waiting.length && !refused.length) return null;
 
   return (
@@ -62,7 +70,7 @@ export default function OutboxBar() {
             <button onClick={() => void send()} disabled={busy} className="rounded border border-current px-2 py-0.5 disabled:opacity-50">{busy ? "Sending…" : "Send now"}</button>
           </>
         )}
-        {!!refused.length && <strong className="text-red-700 dark:text-red-300">{refused.length} entr{refused.length === 1 ? "y was" : "ies were"} refused. Enter again.</strong>}
+        {!!refused.length && <strong className="text-red-700 dark:text-red-300">{refused.length} entr{refused.length === 1 ? "y was" : "ies were"} refused. Check the register before retrying.</strong>}
         <button className="underline" onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Show"}</button>
       </div>
       {open && (

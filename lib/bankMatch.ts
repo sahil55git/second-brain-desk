@@ -22,6 +22,7 @@ export interface RegEntry {
 }
 export interface MatchResult {
   matched: { bank: BankTxn; entry: RegEntry; dayGap: number }[];
+  review: { row: number; reason: string }[];
   bankOnly: BankTxn[];
   registerOnly: RegEntry[];
 }
@@ -106,9 +107,10 @@ export function readStatement(rows: unknown[][]): { txns: BankTxn[]; problem: st
     const date = parseDate(r[cDate]);
     if (!date) continue;
     let amount: number | null = null;
-    if (cDebit >= 0 || cCredit >= 0) {
+    if ((cDebit >= 0 && cDebit !== cType) || (cCredit >= 0 && cCredit !== cType)) {
       const dr = cDebit >= 0 ? money(r[cDebit]) : null;
       const cr = cCredit >= 0 && cCredit !== cDebit ? money(r[cCredit]) : null;
+      if (cr && dr) return {txns:[],problem:"Both debit and credit on statement row "+(i+1)+". Check the export."};
       if (cr) amount = Math.abs(cr);
       else if (dr) amount = -Math.abs(dr);
     }
@@ -130,32 +132,51 @@ const IN_KINDS = ["SALE", "FRESH_CRUSH", "UDHAAR_IN"];
 export function signedAmount(e: RegEntry): number | null {
   if (e.paymentMode !== "UPI" && e.paymentMode !== "BANK") return null;
   if (IN_KINDS.includes(e.kind)) return e.amountInr;
-  if (e.kind === "PURCHASE" || e.kind === "EXPENSE" || e.kind === "PAYMENT") return -e.amountInr;
+  if (e.kind === "SALE_RETURN" || e.kind === "PURCHASE" || e.kind === "EXPENSE" || e.kind === "PAYMENT") return -e.amountInr;
   return null; // pigmee / owner draw: not in the bank as such
 }
 
-const gap = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000;
-
-/** Same amount within `days` days; the nearest date wins, each side used once. */
+// Only mutually unique candidates qualify. Equal amounts never prove a transfer.
 export function matchStatement(txns: BankTxn[], entries: RegEntry[], days = 2): MatchResult {
   const regs = entries.map((e) => ({ e, s: signedAmount(e) })).filter((x): x is { e: RegEntry; s: number } => x.s !== null);
-  const pairs: { b: number; r: number; g: number }[] = [];
-  txns.forEach((t, bi) => regs.forEach((x, ri) => {
-    if (Math.abs(x.s - t.amount) < 0.5) {
-      const g = gap(t.date, x.e.date);
-      if (g <= days) pairs.push({ b: bi, r: ri, g });
+  const refs=new Map<string,number>();
+  const ref=(t:BankTxn)=>t.ref.trim().toUpperCase();
+  for(const t of txns) if(ref(t)) refs.set(ref(t),(refs.get(ref(t))??0)+1);
+  const index=new Map<string, number[]>();
+  const day=(d:string)=>Date.parse(d+"T00:00:00Z")/86400000;
+  const key=(amount:number,date:number)=>Math.round(amount*100)+"@"+date;
+  regs.forEach((x,i)=>{
+    const k=key(x.s,day(x.e.date));
+    if(!index.has(k))index.set(k,[]);
+    index.get(k)!.push(i);
+  });
+  const claims=new Map<number,number>();
+  const candidates=txns.map(t=>{
+    let count=0, only=-1;
+    for(let d=-days;d<=days;d++){
+      const bucket=index.get(key(t.amount,day(t.date)+d));
+      if(!bucket)continue;
+      count+=bucket.length;
+      only=bucket[0];
+      // Multiple bank rows competing for a single register line must stay unresolved.
+      if(bucket.length===1)claims.set(only,(claims.get(only)??0)+1);
     }
-  }));
-  pairs.sort((a, b) => a.g - b.g);
-  const usedB = new Set<number>(), usedR = new Set<number>();
-  const matched: MatchResult["matched"] = [];
-  for (const p of pairs) {
-    if (usedB.has(p.b) || usedR.has(p.r)) continue;
-    usedB.add(p.b); usedR.add(p.r);
-    matched.push({ bank: txns[p.b], entry: regs[p.r].e, dayGap: p.g });
-  }
+    return {count,only};
+  });
+  const usedB=new Set<number>(),usedR=new Set<number>();
+  const matched:MatchResult["matched"]=[],review:MatchResult["review"]=[];
+  txns.forEach((t,i)=>{
+    const {count,only}=candidates[i];
+    const reason=(refs.get(ref(t))??0)>1?"Repeated bank reference":count>1?"Several register entries":count===1&&claims.get(only)!>1?"Several bank lines":"";
+    if(reason){review.push({row:t.i,reason});return;}
+    if(count!==1)return;
+    const entry=regs[only].e;
+    usedB.add(i);usedR.add(only);
+    matched.push({bank:t,entry,dayGap:Math.abs(day(t.date)-day(entry.date))});
+  });
   const span = txns.length ? { from: txns.reduce((a, t) => (t.date < a ? t.date : a), txns[0].date), to: txns.reduce((a, t) => (t.date > a ? t.date : a), txns[0].date) } : null;
   return {
+    review,
     matched: matched.sort((a, b) => (a.bank.date < b.bank.date ? -1 : 1)),
     bankOnly: txns.filter((_, i) => !usedB.has(i)),
     // only register entries inside the statement's dates can be missing from it

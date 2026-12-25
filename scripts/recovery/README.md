@@ -67,3 +67,13 @@ journalctl --user -u mahadev-check.service -n 10
 ```
 
 The check fails if the newest completed archive is missing, incomplete, damaged, future-dated or older than one daily interval. A failed unit appears in systemd. Configure external monitoring for failed or missed runs on the host to receive notifications. No message is sent automatically. Checksum verification does not verify decryption or database contents. Keep running isolated restore drills.
+
+## Owner dashboard reports
+
+Create a private directory on the trusted host and set DESK_RECEIPT_DIR to its absolute path in the check service environment. Use the same variable in the isolated drill shell. A successful check writes check.json and a successful restore writes drill.json. Only the archive digest and timestamps are included. A failure leaves the previous receipt in place. Review failed units separately. Preserve the archive modification time when moving an archive.
+
+In Reports → Owner operations → Devices, offline work & backups, open the two JSON reports from a trusted source. The browser compares digests and the archive age against the daily schedule. Reports are self-reported snapshots and are cleared on reload. They cannot authenticate the host or prove the latest scheduled job ran. Never upload a dump or recovery key. The private records ZIP is a separate export.
+
+## Release and rollback
+
+CI compares the disposable PostgreSQL schema to the Prisma model and rehearses dump, encryption, verification and restore on sample records. Before any production migration, inventory drift on a restored copy, record the deployed revision and validate rollback there. Production retains its existing additive-only schema policy. For this release roll back application code to the preceding verified deployment if needed. Preserve local offline queues and reconcile acknowledgements before resuming writes.

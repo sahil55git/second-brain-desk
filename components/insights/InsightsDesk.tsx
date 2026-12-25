@@ -8,7 +8,7 @@ import { tabOn } from "@/lib/features";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { BizData } from "@/lib/bizReports";
 import { udhaarReport } from "@/lib/bizReports";
-import { businessDate } from "@/lib/register";
+import { businessDate, postedEntries, type RegisterEntryLike } from "@/lib/register";
 import { TANKS, fillPct } from "@/lib/stockTanks";
 import {
   DEFAULT_COSTS, MARGIN_TARGET_PCT, PRODUCTS, priceFor, profitRows, reminderRows, reminderText, runOut, runOutLine, supplierYield, waPhone, yieldLots,
@@ -62,13 +62,17 @@ export default function InsightsDesk() {
   const today = useMemo(() => businessDate(Date.now()), []);
   const feats = useFeatures().state;
   const [tab, setTab] = useState<Tab>("yield");
+  const [ready, setReady] = useState(false);
   const [data, setData] = useState<BizData | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     const t = window.location.hash.slice(1) as Tab;
     if (TABS.some((x) => x.key === t)) setTab(t);
+    setReady(true);
   }, []);
+  const needHistory=ready&&tab!=="bank"&&!data;
   useEffect(() => {
+    if(!needHistory)return;
     fetch(`/api/reports/hub?from=${shift(today, -180)}&to=${today}`)
       .then(async (r) => {
         const j = await r.json().catch(() => ({}));
@@ -76,7 +80,7 @@ export default function InsightsDesk() {
         setData(j.data);
       })
       .catch((e: Error) => setErr(e.message));
-  }, [today]);
+  }, [today,needHistory]);
   useEffect(() => {
     if (!tabOn(feats, tab)) { const first = TABS.find((t) => tabOn(feats, t.key)); if (first) setTab(first.key); }
   }, [feats, tab]);
@@ -96,7 +100,7 @@ export default function InsightsDesk() {
         ))}
       </nav>
       {err && <div className="hub-banner">{err}</div>}
-      {!data && !err && <p className="hub-m">Loading…</p>}
+      {tab!=="bank" && !data && !err && <p className="hub-m">Loading…</p>}
       {data && tab === "yield" && <YieldTab d={data} today={today} />}
       {data && tab === "stock" && <StockTab d={data} today={today} />}
       {data && tab === "profit" && <ProfitTab d={data} today={today} />}
@@ -485,7 +489,7 @@ function BankTab() {
       const r = await fetch(`/api/register/range?from=${shift(from, -2)}&to=${shift(to, 2)}`);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Could not load the register.");
-      setRes(matchStatement(txns, j.data as RegEntry[]));
+      setRes(matchStatement(txns, postedEntries(j.data as (RegEntry & RegisterEntryLike)[])));
       setSpan({ from, to, n: txns.length });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not read the file.");
@@ -505,27 +509,29 @@ function BankTab() {
       </section>
       {res && span && (
         <>
+          <p className="hub-m">Exact paise, within two days. Confirm against bank references before releasing oil. No payments are posted here.</p>
+          {!!res.review.length && <details className="hub-banner"><summary>⚠ {res.review.length} ambiguous or repeated lines</summary>{res.review.map(x=><p key={x.row}>Row {x.row+1} · {x.reason}</p>)}</details>}
           <div className="hub-kpis">
-            <div className="hub-kpi g"><div className="l">Matched ✓</div><div className="v">{res.matched.length}</div><div className="s">of {span.n} bank lines · {dmy(span.from)} to {dmy(span.to)}</div></div>
-            <div className="hub-kpi r"><div className="l">In the bank, not in the register</div><div className="v">{res.bankOnly.length}</div><div className="s">{rs(res.bankOnly.reduce((a, t) => a + Math.abs(t.amount), 0))}</div></div>
-            <div className="hub-kpi o"><div className="l">In the register, not in the bank</div><div className="v">{res.registerOnly.length}</div><div className="s">{rs(res.registerOnly.reduce((a, e) => a + e.amountInr, 0))}</div></div>
+            <div className="hub-kpi g"><div className="l">Suggested pairs</div><div className="v">{res.matched.length}</div><div className="s">of {span.n} bank lines · {dmy(span.from)} to {dmy(span.to)}</div></div>
+            <div className="hub-kpi r"><div className="l">Bank lines to check</div><div className="v">{res.bankOnly.length}</div><div className="s">{rs(res.bankOnly.reduce((a, t) => a + Math.abs(t.amount), 0))}</div></div>
+            <div className="hub-kpi o"><div className="l">Register entries to check</div><div className="v">{res.registerOnly.length}</div><div className="s">{rs(res.registerOnly.reduce((a, e) => a + e.amountInr, 0))}</div></div>
           </div>
           <div className="hub-range">
-            <button className={show === "bank" ? "on" : ""} onClick={() => setShow("bank")}>Missing from register ({res.bankOnly.length})</button>
-            <button className={show === "reg" ? "on" : ""} onClick={() => setShow("reg")}>Missing from bank ({res.registerOnly.length})</button>
-            <button className={show === "ok" ? "on" : ""} onClick={() => setShow("ok")}>Matched ({res.matched.length})</button>
+            <button className={show === "bank" ? "on" : ""} onClick={() => setShow("bank")}>Bank review ({res.bankOnly.length})</button>
+            <button className={show === "reg" ? "on" : ""} onClick={() => setShow("reg")}>Register review ({res.registerOnly.length})</button>
+            <button className={show === "ok" ? "on" : ""} onClick={() => setShow("ok")}>Pairs ({res.matched.length})</button>
           </div>
           <div className="ins-tbl"><table>
             {show === "bank" && (<><thead><tr><th>Date</th><th>Bank description</th><th className="r">Amount</th><th /></tr></thead>
-              <tbody>{res.bankOnly.map((t: BankTxn) => <tr key={t.i}><td>{dmy(t.date)}</td><td>{t.desc}{t.ref && <div className="hub-m small">{t.ref}</div>}</td><td className="r">{amt(t.amount)}</td><td><a className="hub-btn sm" href={`/register?date=${t.date}`}>Add in register</a></td></tr>)}
-              {!res.bankOnly.length && <tr><td colSpan={4} className="hub-m">Everything in the bank is in the register ✓</td></tr>}</tbody></>)}
+              <tbody>{res.bankOnly.map((t: BankTxn) => <tr key={t.i}><td>{dmy(t.date)}</td><td>{t.desc}{t.ref && <div className="hub-m small">{t.ref}</div>}</td><td className="r">{amt(t.amount)}</td><td><a className="hub-btn sm" href={`/register?date=${t.date}`}>Review register</a></td></tr>)}
+              {!res.bankOnly.length && <tr><td colSpan={4} className="hub-m">No unpaired bank rows</td></tr>}</tbody></>)}
             {show === "reg" && (<><thead><tr><th>Date</th><th>Entry</th><th className="r">Amount</th><th /></tr></thead>
               <tbody>{res.registerOnly.map((e) => <tr key={e.id}><td>{dmy(e.date)}</td><td>{e.kind.replace("_", " ").toLowerCase()} · {e.partyName || e.itemLabel || e.item || ""} <span className="hub-m small">({e.paymentMode})</span></td><td className="r">{rs(e.amountInr)}</td><td><a className="hub-btn sm" href={`/register?date=${e.date}`}>Check / edit</a></td></tr>)}
-              {!res.registerOnly.length && <tr><td colSpan={4} className="hub-m">Every UPI / bank entry is in the statement ✓</td></tr>}</tbody></>)}
+              {!res.registerOnly.length && <tr><td colSpan={4} className="hub-m">No unpaired register rows in this period</td></tr>}</tbody></>)}
             {show === "ok" && (<><thead><tr><th>Bank date</th><th>Bank</th><th>Register</th><th className="r">Amount</th></tr></thead>
               <tbody>{res.matched.map((m) => <tr key={m.bank.i}><td>{dmy(m.bank.date)}{m.dayGap ? <span className="hub-m small"> ({m.dayGap}d)</span> : null}</td><td>{m.bank.desc}</td><td>{m.entry.partyName || m.entry.itemLabel || m.entry.kind}</td><td className="r">{amt(m.bank.amount)}</td></tr>)}</tbody></>)}
           </table></div>
-          <p className="hub-m small">A match = the same amount within 2 days. Cash entries are not compared; pigmee and owner draws are left out.</p>
+          <p className="hub-m small">Cash, pigmee and owner draws are excluded. Check dates and references before making corrections.</p>
         </>
       )}
     </>

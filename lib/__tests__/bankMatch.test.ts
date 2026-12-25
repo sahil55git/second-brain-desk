@@ -44,3 +44,18 @@ describe("matching", () => {
     expect(m.registerOnly.map((e) => e.id)).toEqual(["c"]);
   });
 });
+
+describe("conservative bank checks",()=>{
+ const b={i:1,date:"2026-12-20",amount:100.1,desc:"",ref:"UTR1"};
+ const e={id:"a",date:b.date,kind:"SALE",paymentMode:"UPI",partyName:null,amountInr:100.1};
+ it("never rounds away a one-paise discrepancy",()=>expect(matchStatement([b],[{...e,amountInr:100.11}]).matched).toHaveLength(0));
+ it("does not guess among repeated amounts on either side",()=>{
+  expect(matchStatement([b],[e,{...e,id:"b"}]).review).toHaveLength(1);
+  expect(matchStatement([b,{...b,i:2,ref:"UTR2"}],[e]).matched).toHaveLength(0);
+  expect(matchStatement([b,{...b,i:2,amount:300,ref:" utr1 "}],[e]).review).toHaveLength(2);
+ });
+ it("pairs refunds as debits and recognises DR/CR",()=>{
+  const r=readStatement([["Date","DR/CR","Amount"],["20/12/2026","DR",100.1]]);
+  expect(matchStatement(r.txns,[{...e,kind:"SALE_RETURN"}]).matched).toHaveLength(1);
+ });
+});

@@ -52,7 +52,9 @@ export async function POST(
   }
 
   // a payment kept offline and sent again: answer "already saved" instead of "already paid"
-  if ((await claimOp(body.clientId, "jobwork.settle")) === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
+  const replay = await claimOp(body.clientId, "jobwork.settle");
+  if (replay === "unavailable") return NextResponse.json({ error: "Cannot check for duplicates. Retry with the same device." }, { status: 503 });
+  if (replay === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
 
   const result = await safeDbCall(() =>
     prisma.$transaction(async (tx) => {

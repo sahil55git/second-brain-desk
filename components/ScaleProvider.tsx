@@ -1,5 +1,8 @@
 "use client";
 
+import {recordEvent} from "@/lib/deviceLog";
+import { bridgeNeedsRestart } from "@/lib/deviceChecks";
+import { retryDelay, DEAD_MS } from "@/lib/scaleLink";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useBtScale, type BtScaleApi } from "@/components/scale/useBtScale";
 
@@ -55,16 +58,30 @@ export function ScaleProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    let closed = false;
+    let wasOpen=false, interrupted=false;
+    let closed = false, attempt=0,lastPacket=Date.now();
+    const retry=()=>{
+      if(closed)return;
+      if(wasOpen){recordEvent("Bridge interrupted");interrupted=true;wasOpen=false}
+      setConnected(false);
+      setReadings(prev=>Object.keys(prev).length?{}:prev);
+      setStatuses(prev=>Object.keys(prev).length?{}:prev);
+      if(retryRef.current)clearTimeout(retryRef.current);
+      retryRef.current=setTimeout(connect,retryDelay(++attempt,Math.random()));
+    };
     let ws: WebSocket | null = null;
     const connect = () => {
       if (closed) return;
       try {
-        ws = new WebSocket(socketUrl);
-        ws.onopen = () => setConnected(true);
+        const socket=new WebSocket(socketUrl);
+        ws=socket;
+        lastPacket=Date.now();
+        ws.onopen = () => { if(!closed&&socket===ws){if(interrupted)recordEvent("Bridge restored");interrupted=false;wasOpen=true;lastPacket=Date.now();setConnected(true)} };
         ws.onmessage = (event) => {
+          if(closed||socket!==ws)return;
           try {
             const packet = JSON.parse(String(event.data));
+            lastPacket=Date.now();attempt=0;
             const source = String(packet.scale_source || "").trim();
             if (packet.event === "scale_status") {
               if (source) setStatuses(prev => ({ ...prev, [source]: {
@@ -73,7 +90,7 @@ export function ScaleProvider({ children }: { children: React.ReactNode }) {
               return;
             }
             const weight = Number(packet.weight);
-            if (!source || !Number.isFinite(weight)) return;
+            if (!source || !["number","string"].includes(typeof packet.weight) || !String(packet.weight).trim() || !Number.isFinite(weight)) return;
             const reading: ScaleReading = {
               scale_source: source,
               weight,
@@ -99,19 +116,31 @@ export function ScaleProvider({ children }: { children: React.ReactNode }) {
             // Ignore malformed bridge packets; never push them into money/stock fields.
           }
         };
-        ws.onerror = () => setConnected(false);
-        ws.onclose = () => {
-          setConnected(false);
-          if (!closed) retryRef.current = setTimeout(connect, 2500);
-        };
-      } catch {
-        setConnected(false);
-        retryRef.current = setTimeout(connect, 2500);
-      }
+        ws.onerror = () => {if(!closed&&socket===ws)socket.close()};
+        ws.onclose = () => {if(!closed&&socket===ws){ws=null;retry()}};
+      } catch {retry()}
     };
+    const resume=()=>{
+      if(closed||document.hidden)return;
+      if(ws?.readyState===WebSocket.CONNECTING && Date.now()-lastPacket<=DEAD_MS)return;
+      if(!bridgeNeedsRestart(ws?.readyState===WebSocket.OPEN,lastPacket,Date.now()))return;
+      if(retryRef.current)clearTimeout(retryRef.current);
+      const old=ws;ws=null;old?.close();
+      setReadings({});setStatuses({});setConnected(false);
+      connect();
+    };
+    document.addEventListener("visibilitychange",resume);
+    window.addEventListener("online",resume);
+    const watchdog=window.setInterval(()=>{
+      if(ws?.readyState===WebSocket.CONNECTING&&Date.now()-lastPacket>DEAD_MS)ws.close();
+    },DEAD_MS);
+    setConnected(false);setReadings({});setStatuses({});
     connect();
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange",resume);
+      window.removeEventListener("online",resume);
+      clearInterval(watchdog);
       if (retryRef.current) clearTimeout(retryRef.current);
       ws?.close();
     };

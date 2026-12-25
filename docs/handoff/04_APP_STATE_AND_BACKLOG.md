@@ -3,6 +3,7 @@
 The older route map and PR history below are a November snapshot. Check main for later changes.
 
 ## December release notes
+- Phases 30–34 · Today shortcuts and 14-night review, exact-paise statement suggestions, device diagnostics, verified offline writes and encrypted restore rehearsal. Check opening differences before stock adjustments. Run the real backup host and hardware checklist separately. See scripts/recovery/README.md.
 - Owner operations → Today shows cash and stock differences, payment checks and closing changes. Review movements when saved gaps disagree. Pending split sales are excluded from opening credit. Compare receipts to bank records before approval.
 - Phases 23–25 and 27–28 · Reports → Owner operations. Purchasing uses current counts and reported sales. Supplier history includes tax. Review unlinked credit before follow-up. Compare complete batches only. Private reminders follow Daily Manager settings. Views refresh independently and retry on reconnect.
 - Phase 26 · Floor plan → Count stock → Reconcile and approve. Verify moved bags before selecting corrections. Refresh clears selections. Tanks are reference only. A changed count or linked stack balance requires another review.
@@ -58,7 +59,7 @@ Nothing in the last ~40 PRs has been confirmed on the real tablet / phones / pri
 6. **GST/challan question for job-work (5% vs none)** — waiting on the accountant; do not add GST fields to the job-work receipt until answered.
 7. **Vyapar handover** — replaced by the GST Desk hand-over workbook (`/gst`). Run both side by side for 1–2 months before stopping Vyapar; CA questions in `docs/GST-DESK.md`.
 8. Move from `prisma db push` to proper **migrations** (needs a baseline; do carefully, never `migrate dev` on prod).
-9. Fix the wrong PIN in `docs/BLUETOOTH-SCALE.md` (correct: iScale S-18 PIN **0111**).
+9. Bluetooth guide corrected for iScale S-18. Verify pairing on the shop device.
 10. Verify return credit-note printing and manual UPI confirmation on the tablet. Server discount enforcement exists. Manual confirmation does not verify a bank transfer.
 11. Mill Desk open questions listed in the Claude Project doc `mill-desk-plan.md` (not exported here — ask to export).
 12. Project/handoff docs need updating after each feature: Cashier desk, Hold and Keep-oil are **not yet** written to the Claude Project docs.

@@ -1,3 +1,4 @@
+import {recordEvent} from "./deviceLog";
 // The counter slip printer of THIS device (Android app): one paired Bluetooth receipt printer that
 // Save & Print sends to straight away, with no print window and no settings on the way.
 //  - chosen once (or picked by itself when exactly one paired receipt printer is found; label printers
@@ -187,7 +188,26 @@ export function slipBytes(doc: ReceiptDoc, shop: ShopInfo, cfg: SlipPrinterCfg, 
 }
 
 /** Sends the slip. Resolves when the printer took it; throws SlipPrintError with a code. */
-export async function printSlip(doc: ReceiptDoc, shop: ShopInfo, cfgIn?: SlipPrinterCfg | null, copies = 1): Promise<{ confirmed: boolean; ms: number }> {
+const printing=new Map<string,Promise<{confirmed:boolean;ms:number}>>();
+export function printSlip(doc: ReceiptDoc, shop: ShopInfo, cfgIn?: SlipPrinterCfg | null, copies = 1) {
+  const key=JSON.stringify([cfgIn?.id,copies,doc,shop]);
+  const pending=printing.get(key);
+  if(pending)return pending;
+  const work=sendSlip(doc,shop,cfgIn,copies).catch(error=>{recordEvent("Printer interrupted");throw error}).finally(()=>printing.delete(key));
+  printing.set(key,work);
+  return work;
+}
+export async function checkSlipLink(){
+ const cfg=getSlipPrinter();
+ if(!isNative())return "Open the Android app to test the receipt printer.";
+ if(!cfg)return "Choose a receipt printer on this device first.";
+ if(cfg.id.startsWith("nusb:"))return "USB printer selected. Verify the cable and test from Print.";
+ try{
+ const r=await MahadevPrinter.prepare({id:cfg.id,keepMs:120000});
+ return r.ok?"Printer link ready. Check paper separately.":"Printer unavailable. Check power and pairing.";
+ }catch{return "Printer unavailable. Check power, pairing and Bluetooth permissions."}
+}
+async function sendSlip(doc: ReceiptDoc, shop: ShopInfo, cfgIn?: SlipPrinterCfg | null, copies = 1): Promise<{ confirmed: boolean; ms: number }> {
   const cfg = cfgIn ?? (await resolveSlipPrinter());
   if (!cfg) throw new SlipPrintError("NO_PRINTER", "No slip printer chosen on this device.");
   const bytes = slipBytes(doc, shop, cfg, copies);

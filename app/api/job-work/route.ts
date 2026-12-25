@@ -1,22 +1,31 @@
+import {productionGate} from "@/lib/staffGate";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
-import { claimOp, releaseOp } from "@/lib/clientOp";
+import { writeAudit } from "@/lib/auditServer";
+import { createOnce } from "@/lib/clientOp";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({error:"Sign in again."},{status:401});
+  const denied=await productionGate(user,"/api/job-work");
+  if(denied)return denied;
   const result = await safeDbCall(() =>
     prisma.jobWorkIntake.findMany({ orderBy: { createdAt: "desc" } })
   );
   if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: 503 });
+    return NextResponse.json({ error: "Could not complete the operation. Retry with the original entry." }, { status: 503 });
   }
   return NextResponse.json({ data: result.data });
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  // Who entered it. Not required here (the page-level login already gates this route).
   const user = await getUser(req);
+  if (!user) return NextResponse.json({error:"Sign in again."},{status:401});
+  const denied=await productionGate(user,"/api/job-work");
+  if(denied)return denied;
+  const body = await req.json();
+  if (body.clientId != null && (typeof body.clientId !== "string" || !/^c[a-z0-9]{6,30}$/.test(body.clientId))) return NextResponse.json({error:"Invalid replay ID."},{status:400});
 
   const {
     customer,
@@ -41,10 +50,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Enter a valid non-negative advance." }, { status: 400 });
   }
   // an intake kept offline and sent again must not become a second intake (phantom seed on the books)
-  if ((await claimOp(body.clientId, "jobwork.intake")) === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
-
-  const result = await safeDbCall(() =>
-    prisma.jobWorkIntake.create({
+  const result = await safeDbCall(() => createOnce(body.clientId, "jobwork.intake", async tx => {
+    const saved = await tx.jobWorkIntake.create({
       data: {
         customer,
         vehicleNo: vehicleNo || null,
@@ -57,12 +64,14 @@ export async function POST(req: NextRequest) {
         notes: notes || null,
         createdByName: user?.name ?? null,
       },
-    })
-  );
+    });
+    await writeAudit(tx,user,"CREATE","JobWorkIntake",saved.id,"Created jobwork.intake",undefined,saved);
+    return saved;
+  }));
 
   if (!result.ok) {
-    await releaseOp(body.clientId);
-    return NextResponse.json({ error: result.error }, { status: 503 });
+    return NextResponse.json({ error: "Could not complete the operation. Retry with the original entry." }, { status: 503 });
   }
+  if (!result.data) return NextResponse.json({data:null,duplicate:true,message:"Already saved."});
   return NextResponse.json({ data: result.data }, { status: 201 });
 }
