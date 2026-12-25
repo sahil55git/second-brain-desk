@@ -1,3 +1,4 @@
+import { nightChecks } from "./nightChecks";
 import { loadClosing } from "./closingServer";
 import { prisma } from "./db";
 import { shiftDay } from "./ownerProfit";
@@ -207,7 +208,7 @@ export async function efficiency(today: string) {
   };
 }
 export async function reminders(today: string, now: number) {
-  const [config, enabled, history, closing, counts] = await Promise.all([
+  const [config, enabled, history, { closing, counts }] = await Promise.all([
     preferences(),
     featureOn("commandCentre"),
     prisma.appSetting.findFirst({
@@ -215,14 +216,25 @@ export async function reminders(today: string, now: number) {
       orderBy: { updatedAt: "desc" },
       select: { key: true },
     }),
-    prisma.$transaction((tx) => loadClosing(tx, today), {
-      isolationLevel: "RepeatableRead",
-      timeout: 15000,
-    }),
-    prisma.dailyClosing.findMany({
-      where: { date: { gte: shiftDay(today, -14), lte: today } },
-      select: { date: true, stock: true, createdAt: true },
-    }),
+    prisma.$transaction(
+      async (tx) => ({
+        closing: await loadClosing(tx, today),
+        counts: await tx.dailyClosing.findMany({
+          where: { date: { gte: shiftDay(today, -14), lte: today } },
+          orderBy: { id: "asc" },
+          select: {
+            date: true,
+            stock: true,
+            createdAt: true,
+            session: true,
+            source: true,
+            systemCashInr: true,
+            counterCashInr: true,
+          },
+        }),
+      }),
+      { isolationLevel: "RepeatableRead", timeout: 15000 },
+    ),
   ]);
   const stock = oilCoverage(
     counts.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
@@ -236,6 +248,7 @@ export async function reminders(today: string, now: number) {
     slot: managerTime(now).slot,
     approved: closing.approved,
     revised: !!closing.last && !closing.approved,
+    historyChecks: nightChecks(counts, today),
     cash: closing.report.cash,
     issues: closing.report.issues,
     products: closing.report.stock,

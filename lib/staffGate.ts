@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { accessFor } from "./accessServer";
-import { canFn, type FnKey } from "./access";
+import { pathAllowed, canFn, type FnKey } from "./access";
 import { parseCounterConfig, type StaffLock } from "./counterConfig";
 import { prisma, safeDbCall } from "./db";
 import { writeAudit, type AuditUser } from "./auditServer";
@@ -31,4 +31,13 @@ export async function gate(user: User, keys: FnKey[], lock?: StaffLock) {
     if (parseCounterConfig(cfg.data?.data, []).staffLocks.includes(lock)) return restricted(user, "Counter lock: " + lock);
   }
   return null;
+}
+
+// Repeat the page check at write time because a device may replay hours after sign-in.
+export async function productionGate(user:User, path:"/api/job-work"|"/api/manufacturing"){
+ if(user.isOwner)return null;
+ const access=await accessFor(user.username);
+ if(!access)return unavailable();
+ if(!access.active||access.isOwner||!pathAllowed(access.perms,path))return restricted(user,"Blocked: "+path);
+ return null;
 }

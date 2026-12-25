@@ -48,3 +48,15 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npx next build
+      - name: Verify database schema and rehearse encrypted recovery on sample records
+        env:
+          DATABASE_URL: postgresql://postgres:local_ci_only@localhost:5432/desk_checks
+          DESK_TEST_DB: local_ci
+          PGHOST: 127.0.0.1
+          PGDATABASE: desk_checks
+          PGUSER: postgres
+          PGPASSWORD: local_ci_only
+        run: |
+          npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+          export PATH="$(find /usr/lib/postgresql -name initdb -printf '%h\n' | sort -V | tail -1):$PATH"
+          bash scripts/recovery/test-drill.sh

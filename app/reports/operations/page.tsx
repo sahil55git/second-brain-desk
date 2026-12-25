@@ -1,9 +1,14 @@
 "use client";
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import type { OpsView } from "@/lib/operationsServer";
 import { orderQty } from "@/lib/operationsDay";
 import styles from "./page.module.css";
 
+const DevicePanel = dynamic(() => import("./DevicePanel"), {
+  ssr: false,
+  loading: () => <p>Checking this device…</p>,
+});
 const tabs = {
   today: "Today",
   buy: "Buying",
@@ -324,7 +329,12 @@ export default function Operations() {
     }
     const offline = () => fail("Offline. Displayed figures may be stale.");
     void load();
-    const timer = setInterval(load, view === "today" ? 60000 : 300000);
+    const timer = setInterval(
+      () => {
+        if (navigator.onLine && !document.hidden) void load();
+      },
+      view === "today" ? 60000 : 300000,
+    );
     document.addEventListener("visibilitychange", load);
     window.addEventListener("online", load);
     window.addEventListener("offline", offline);
@@ -337,6 +347,7 @@ export default function Operations() {
       window.removeEventListener("offline", offline);
     };
   }, [view, tick]);
+  const [devices, showDevices] = useState(false);
   const d = data?.view === view ? data : null;
   return (
     <main className={styles.desk}>
@@ -378,7 +389,24 @@ export default function Operations() {
           {error}
         </p>
       )}
-      {d?.view === "today" && <Today d={d} />}
+      {view === "today" && (
+        <>
+          <div className={styles.actions}>
+            <a href="/register/counter">▤ Bill</a>
+            <a href="/cash">₹ Cash</a>
+            <a href="/stock">▥ Stock</a>
+            <a href="/insights#bank">⇄ Bank</a>
+          </div>
+          {d?.view === "today" && <Today d={d} />}
+          <details
+            className={styles.tools}
+            onToggle={(e) => showDevices(e.currentTarget.open)}
+          >
+            <summary>⚙ Devices, offline work &amp; backups</summary>
+            {devices && <DevicePanel />}
+          </details>
+        </>
+      )}
       {d?.view === "buy" && <Buying key={d.today} d={d} />}
       {d?.view === "credit" && <Credit d={d} />}
       {d?.view === "mill" && <Mill d={d} />}
@@ -387,7 +415,16 @@ export default function Operations() {
 }
 
 function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
-  const { cash, products } = d;
+  const { cash, products, historyChecks: h } = d;
+  const [all, showAll] = useState(false);
+  const exceptions = products.filter(
+    (p) =>
+      p.flag ||
+      p.counted === null ||
+      (p.compare && (p.expected === null || p.expected !== p.counted)),
+  );
+  const flagged = h.stock.filter((p) => p.exceptions.length > 0);
+  const visible = all || !exceptions.length ? products : exceptions;
   const missing = products.filter((p) => p.counted === null).length;
   const incomplete = products.filter(
     (p) => p.compare && p.counted !== null && p.expected === null,
@@ -442,7 +479,12 @@ function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
         </summary>
         {d.missing.length > 0 && <p>No count today · {d.missing.join(", ")}</p>}
         <h3>Night counts</h3>
-        {products.map((p) => {
+        {!!exceptions.length && exceptions.length < products.length && (
+          <button aria-pressed={all} onClick={() => showAll(!all)}>
+            {all ? "⚠ Show exceptions" : "▤ Show all products"}
+          </button>
+        )}
+        {visible.map((p) => {
           const diff =
             p.expected === null || p.counted === null
               ? null
@@ -478,7 +520,9 @@ function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
         <summary>
           Payments ·{" "}
           <span className={d.bills.length ? styles.warn : undefined}>
-            {d.bills.length ? d.bills.length + " to verify" : "None flagged today"}
+            {d.bills.length
+              ? d.bills.length + " to verify"
+              : "None flagged today"}
           </span>
         </summary>
         <p>
@@ -490,7 +534,10 @@ function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
             #{b.no} · {money(b.due / 100)} · {b.reason}
           </p>
         ))}
-        <a href="/register/cashier">Check payments ↗</a>
+        <div className={styles.row}>
+          <a href="/register/cashier">Check payments ↗</a>
+          <a href="/insights#bank">Match statement ↗</a>
+        </div>
       </details>
       {d.earlierPending > 0 && (
         <p className={styles.warn}>
@@ -502,6 +549,69 @@ function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
       {d.low.length > 0 && (
         <p className={styles.warn}>Low or empty · {d.low.join(", ")}</p>
       )}
+      <details>
+        <summary>
+          14-day review · {h.cash.length} cash differences · {flagged.length}{" "}
+          stock items
+        </summary>
+        <p>
+          {h.from} to {d.today} · {h.counted} of 14 cash counts
+        </p>
+        {h.counted > 0 && (
+          <p>
+            {money(h.short)} short · {money(h.extra)} extra
+          </p>
+        )}
+        {h.cash.map((c) => (
+          <p key={c.date}>
+            {c.date} · {money(Math.abs(c.gap))} {c.gap < 0 ? "short" : "extra"}
+          </p>
+        ))}
+        <h3>Night stock differences</h3>
+        <p>
+          Totals cover comparable nights only. Repeated differences may reflect
+          the same opening error. Verify movements before adjusting stock.
+        </p>
+        {h.stock.some((p) => p.short > 0) && (
+          <p className={styles.warn}>Possible unrecorded stock movement</p>
+        )}
+        {flagged.map((p) => (
+          <details key={p.name} className={styles.product}>
+            <summary>
+              {p.name} · {p.exceptions.length} nights to review
+            </summary>
+            {p.checked > 0 && (
+              <p>
+                {n(p.short)} kg short · {n(p.extra)} kg extra over {p.checked}{" "}
+                comparisons
+              </p>
+            )}
+            {p.exceptions.map((x) => (
+              <p key={x.date}>
+                {x.date}
+                {x.delta !== null && x.delta !== 0
+                  ? " · " +
+                    n(Math.abs(x.delta)) +
+                    " kg " +
+                    (x.delta < 0 ? "short" : "extra")
+                  : ""}
+                {x.opening ? " · Opening differs from prior close" : ""}
+                {x.flag ? " · Check saved tally" : ""}
+              </p>
+            ))}
+          </details>
+        ))}
+        <details>
+          <summary>Comparison coverage</summary>
+          {h.stock.map((p) => (
+            <p key={p.name}>
+              {p.name} ·{" "}
+              {p.compare ? p.checked + " of 14 nights" : "Count only"}
+            </p>
+          ))}
+        </details>
+        <a href="/tallies">Review previous tallies ↗</a>
+      </details>
       {!!d.issues.length && (
         <details>
           <summary>Closing notes ({d.issues.length})</summary>

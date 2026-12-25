@@ -1,3 +1,5 @@
+import {vi} from "vitest";
+vi.mock("../native",()=>({MahadevPrinter:{printJob:vi.fn()},toBase64:()=>"test",isNative:()=>true}));
 import { describe, expect, it } from "vitest";
 import { SlipPrintError, explainSlipError, guessPaper, isLabelPrinterName, slipCandidates, slipId } from "../slipPrinter";
 
@@ -39,4 +41,16 @@ describe("messages", () => {
     expect(slipId(d)).toBe(slipId({ ...d }));
     expect(slipId(d)).not.toBe(slipId({ ...d, no: "13" }));
   });
+});
+
+it("shares concurrent sends of one receipt but allows deliberate later reprints",async()=>{
+ const {printSlip}=await import("../slipPrinter");
+ const {MahadevPrinter}=await import("../native");
+ const print=vi.spyOn(MahadevPrinter,"printJob").mockResolvedValue({sent:1,confirmed:true,ms:1});
+ const send=()=>printSlip({title:"BILL",no:"14",rows:[]},{name:"Sample"},{name:"Test",id:"nbt:test",paper:58,cut:false,kannada:false});
+ try{
+ await Promise.all([send(),send()]);
+ expect(print).toHaveBeenCalledTimes(1);
+ await send();expect(print).toHaveBeenCalledTimes(2);
+ }finally{print.mockRestore()}
 });

@@ -10,6 +10,7 @@ export type AuditEntity =
   | "Expense"
   | "Party"
   | "Item"
+  | "MfgBatch"
   | "JobWorkIntake"
   | "JobWorkDayOutput"
   | "DailyClosing"

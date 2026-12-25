@@ -3,6 +3,16 @@
 set -euo pipefail
 umask 077
 mode=${1:-}
+# Optional receipt for the owner. Never include a database URL, record or private path.
+receipt() {
+  [[ -n "${DESK_RECEIPT_DIR:-}" ]] || return 0
+  [[ "$DESK_RECEIPT_DIR" == /* && -d "$DESK_RECEIPT_DIR" ]] || exit 2
+  local tmpfile
+  tmpfile=$(mktemp "$DESK_RECEIPT_DIR/.receipt.XXXXXXXX")
+  printf '{"format":"desk-v1","kind":"%s","checked":%s,"created":%s,"digest":"%s"}\n' \
+    "$mode" "$(date +%s)" "$(stat -c %Y "$1")" "$(sha256sum "$1" | cut -d' ' -f1)" > "$tmpfile"
+  mv -T -- "$tmpfile" "$DESK_RECEIPT_DIR/$mode.json"
+}
 case "$mode" in
 backup)
   : "${DESK_BACKUP_DIR:?Set an absolute private backup directory}"
@@ -36,6 +46,7 @@ check)
   [[ $(sha256sum database.cms) == "$(cat SHA256SUMS)" ]] || { echo "Archive damaged." >&2; exit 1; }
   age=$(( $(date +%s) - $(stat -c %Y database.cms) ))
   (( age >= 0 && age <= 86400 )) || { echo "Backup overdue or clock incorrect." >&2; exit 1; }
+  receipt database.cms
   echo "Backup checksum verified. Age in seconds: $age"
   ;;
 drill)
@@ -62,6 +73,7 @@ drill)
   openssl cms -decrypt -binary -inform DER -in "$archive/database.cms" -inkey "$DESK_KEY" |
     pg_restore --no-password --single-transaction --no-owner --no-privileges --dbname=postgres
   psql -X -v ON_ERROR_STOP=1 -c 'SELECT count(*) AS register_rows FROM public."RegisterEntry";' -c 'SELECT count(*) AS closing_rows FROM public."DailyClosing";' -c 'SELECT count(*) AS audit_rows FROM public."AuditLog";'
+  receipt "$archive/database.cms"
   echo "Restore drill passed. No live database was modified."
   ;;
 *) echo "Usage: bash desk-backup.sh backup | check | drill ARCHIVE_DIRECTORY" >&2; exit 2 ;;

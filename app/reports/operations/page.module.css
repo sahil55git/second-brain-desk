@@ -187,3 +187,49 @@
     font-size: 20px;
   }
 }
+.actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 9px;
+}
+.actions a {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  background: white;
+  border: 1px solid #bad8cf;
+  border-radius: 12px;
+  font-size: clamp(14px, 3.7vw, 17px);
+}
+.actions a:focus-visible,
+.desk summary:focus-visible {
+  outline: 3px solid #bf6800;
+}
+.desk .tools {
+  background: white;
+  border: 1px solid #cfdfdb;
+  padding: 6px 14px;
+}
+.tools h3 {
+  border-top: 1px solid #cfdfdb;
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.tools p {
+  margin: 8px 0;
+}
+.tools input {
+  width: 100%;
+  min-width: 0;
+}
+.tools a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.checks details details {
+  background: white;
+}

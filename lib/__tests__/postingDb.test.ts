@@ -155,3 +155,26 @@ it.runIf(db)("matches the owner dashboard to the approved closing until a count 
   expect(await reminders(day,now)).toMatchObject({approved:false,revised:true,cash:{gap:-30}});
   expect((await approve()).status).toBe(409);
 });
+
+it.runIf(db)("commits intake, idempotency claim and creation audit together",async()=>{
+ const {POST}=await import("@/app/api/job-work/route");
+ const post=()=>POST(req({customer:"Test only",seedKg:40,cakeOwnership:"SHOP",clientId:"creplaytest34"}));
+ const fail=vi.spyOn(audit,"writeAudit").mockRejectedValueOnce(Error("rollback"));
+ try{expect((await post()).status).toBe(503)}finally{fail.mockRestore()}
+ expect(await prisma.clientOp.count({where:{id:"creplaytest34"}})).toBe(0);
+ const results=await Promise.all([post(),post()]);
+ expect(results.map(r=>r.status).sort()).toEqual([200,201]);
+ const row=(await results.find(r=>r.status===201)!.json()).data;
+ expect(await prisma.auditLog.count({where:{entityId:row.id,action:"CREATE"}})).toBe(1);
+});
+
+it.runIf(db)("does not replay an older manufacturing edit after a later correction",async()=>{
+ const {PATCH}=await import("@/app/api/manufacturing/[id]/route");
+ const batch=await prisma.mfgBatch.create({data:{barrel:"CI-test",date:"2025-01-03",suppliers:[]}});
+ const patch=(clientId:string,step2Kg:number)=>PATCH(req({clientId,step2Kg}),{params:{id:batch.id}});
+ expect((await patch("cfirstedit",15)).ok).toBe(true);
+ expect((await patch("clateredit",18)).ok).toBe(true);
+ expect(await (await patch("cfirstedit",15)).json()).toMatchObject({duplicate:true});
+ expect((await prisma.mfgBatch.findUniqueOrThrow({where:{id:batch.id}})).step2Kg).toBe(18);
+ expect(await prisma.auditLog.count({where:{entityId:batch.id,action:"EDIT"}})).toBe(2);
+});

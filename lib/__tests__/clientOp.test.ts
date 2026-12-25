@@ -5,11 +5,23 @@ import { NextRequest } from "next/server";
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const db = vi.hoisted(() => ({ ops: new Map<string, Row>(), table: true, intakes: [] as Row[], failCreate: false }));
 
+vi.mock("@/lib/staffGate",()=>({productionGate:async()=>null}));
 vi.mock("@prisma/client", () => ({ Prisma: {}, PrismaClient: class {} }));
 vi.mock("@/lib/registerServer", async (orig) => ({ ...(await orig<typeof import("@/lib/registerServer")>()), getUser: async () => ({ name: "Nilkant", username: "nilkant", isOwner: false }) }));
 vi.mock("@/lib/db", () => ({
   prisma: {
+    async $transaction(fn:(tx:Row)=>Promise<unknown>) {
+      const before=new Map(db.ops);
+      try { return await fn(this); } catch(e){db.ops=before;throw e;}
+    },
+    auditLog:{create:async()=>({})},
     clientOp: {
+      async createMany({data}:Row){
+        if(!db.table)throw Error("offline");
+        if(db.ops.has(data[0].id))return {count:0};
+        db.ops.set(data[0].id,data[0]);return {count:1};
+      },
+      findUnique:async({where}:Row)=>db.ops.get(where.id),
       create: async ({ data }: Row) => {
         if (!db.table) throw new Error("relation ClientOp does not exist");
         if (db.ops.has(data.id)) throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
@@ -51,10 +63,10 @@ describe("claimOp", () => {
     expect(await claimOp("cabc12345", "x")).toBe("duplicate");
     expect(await claimOp("cother999", "x")).toBe("new");
   });
-  it("ignores a missing or odd id, and carries on when the table is not there", async () => {
+  it("ignores a missing or odd id, and reports a missing guard table", async () => {
     for (const bad of [undefined, null, "", "short", "has space 12", 12345, "C" + "a".repeat(10), "c" + "a".repeat(40)]) expect(await claimOp(bad, "x"), String(bad)).toBe("none");
     db.table = false;
-    expect(await claimOp("cabc12345", "x")).toBe("none");
+    expect(await claimOp("cabc12345", "x")).toBe("unavailable");
   });
   it("can be released so a corrected retry goes through", async () => {
     await claimOp("cabc12345", "x");
@@ -89,10 +101,10 @@ describe("POST /api/job-work with a clientId", () => {
     expect((await post({ customer: "Ramesh", seedKg: -5, clientId: "cintake001" })).status).toBe(400);
     expect(db.ops.size).toBe(0);
   });
-  it("works as before with no clientId, and when the guard table is missing", async () => {
+  it("allows legacy intake but stops offline replay when the guard table is missing", async () => {
     expect((await post(entry)).status).toBe(201);
     db.table = false;
-    expect((await post({ ...entry, clientId: "cintake003" })).status).toBe(201);
-    expect(db.intakes).toHaveLength(2);
+    expect((await post({ ...entry, clientId: "cintake003" })).status).toBe(503);
+    expect(db.intakes).toHaveLength(1);
   });
 });

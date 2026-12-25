@@ -40,7 +40,9 @@ export async function POST(req: NextRequest) {
   if (phase === "GROSS" && !product) return NextResponse.json({ error: "Choose which oil is in the barrel." }, { status: 400 });
 
   // a typed weight kept offline and sent again must not be saved as a second weighing
-  if ((await claimOp(body.clientId, "barrel.weigh")) === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
+  const replay = await claimOp(body.clientId, "barrel.weigh");
+  if (replay === "unavailable") return NextResponse.json({ error: "Cannot check for duplicates. Retry with the same device." }, { status: 503 });
+  if (replay === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
 
   const result = await safeDbCall(async () => {
     const barrel = await prisma.fleetBarrel.findUnique({ where: { code: parsed.code } });

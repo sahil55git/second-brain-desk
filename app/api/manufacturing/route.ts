@@ -1,22 +1,34 @@
+import {productionGate} from "@/lib/staffGate";
+import { getUser } from "@/lib/registerServer";
 import { NextRequest, NextResponse } from "next/server";
 import { businessDate } from "@/lib/register";
 import { Prisma } from "@prisma/client";
 import { prisma, safeDbCall } from "@/lib/db";
-import { claimOp, releaseOp } from "@/lib/clientOp";
+import { writeAudit } from "@/lib/auditServer";
+import { createOnce } from "@/lib/clientOp";
 import { yieldSnapshotFrom, type BatchSupplier } from "@/lib/mfgCalculations";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({error:"Sign in again."},{status:401});
+  const denied=await productionGate(user,"/api/manufacturing");
+  if(denied)return denied;
   const result = await safeDbCall(() =>
     prisma.mfgBatch.findMany({ orderBy: { createdAt: "desc" } })
   );
   if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: 503 });
+    return NextResponse.json({ error: "Could not complete the operation. Retry with the original entry." }, { status: 503 });
   }
   return NextResponse.json({ data: result.data });
 }
 
 export async function POST(req: NextRequest) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({error:"Sign in again."},{status:401});
+  const denied=await productionGate(user,"/api/manufacturing");
+  if(denied)return denied;
   const body = await req.json();
+  if (body.clientId != null && (typeof body.clientId !== "string" || !/^c[a-z0-9]{6,30}$/.test(body.clientId))) return NextResponse.json({error:"Invalid replay ID."},{status:400});
 
   const barrel = typeof body.barrel === "string" ? body.barrel.trim() : "";
   if (!barrel) {
@@ -71,22 +83,22 @@ export async function POST(req: NextRequest) {
   const snapshot = yieldSnapshotFrom(fields);
 
   // a batch started offline and sent again must not become a second batch
-  if ((await claimOp(body.clientId, "mfg.batch")) === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
-
-  const result = await safeDbCall(() =>
-    prisma.mfgBatch.create({
+  const result = await safeDbCall(() => createOnce(body.clientId, "mfg.batch", async tx => {
+    const saved = await tx.mfgBatch.create({
       data: {
         ...fields,
         suppliers: fields.suppliers as unknown as Prisma.InputJsonValue,
         yield: snapshot as unknown as Prisma.InputJsonValue,
       },
-    })
-  );
+    });
+    await writeAudit(tx,user,"CREATE","MfgBatch",saved.id,"Created mfg.batch",undefined,saved);
+    return saved;
+  }));
 
   if (!result.ok) {
-    await releaseOp(body.clientId);
-    return NextResponse.json({ error: result.error }, { status: 503 });
+    return NextResponse.json({ error: "Could not complete the operation. Retry with the original entry." }, { status: 503 });
   }
+  if (!result.data) return NextResponse.json({data:null,duplicate:true,message:"Already saved."});
   return NextResponse.json({ data: result.data }, { status: 201 });
 }
 

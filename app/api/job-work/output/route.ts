@@ -1,3 +1,4 @@
+import {createOnce} from "@/lib/clientOp";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
@@ -58,7 +59,7 @@ export async function PUT(req: NextRequest) {
   }
 
   const result = await safeDbCall(() =>
-    prisma.$transaction(async (tx) => {
+    createOnce(body.clientId,"jobwork.output:"+date,async (tx) => {
       const before = await tx.jobWorkDayOutput.findUnique({ where: { date } });
       const row = await tx.jobWorkDayOutput.upsert({
         where: { date },
@@ -79,5 +80,6 @@ export async function PUT(req: NextRequest) {
     })
   );
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
+  if(!result.data)return NextResponse.json({data:null,duplicate:true});
   return NextResponse.json({ data: result.data });
 }

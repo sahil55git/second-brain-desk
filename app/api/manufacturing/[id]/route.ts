@@ -1,3 +1,7 @@
+import {getUser} from "@/lib/registerServer";
+import {writeAudit} from "@/lib/auditServer";
+import {createOnce} from "@/lib/clientOp";
+import {productionGate} from "@/lib/staffGate";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma, safeDbCall } from "@/lib/db";
@@ -10,7 +14,12 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const user = await getUser(req);
+  if (!user) return NextResponse.json({error:"Sign in again."},{status:401});
+  const denied=await productionGate(user,"/api/manufacturing");
+  if(denied)return denied;
   const body = await req.json();
+  if (body.clientId != null && (typeof body.clientId !== "string" || !/^c[a-z0-9]{6,30}$/.test(body.clientId))) return NextResponse.json({error:"Invalid replay ID."},{status:400});
 
   const existingResult = await safeDbCall(() =>
     prisma.mfgBatch.findUniqueOrThrow({ where: { id: params.id } })
@@ -44,28 +53,28 @@ export async function PATCH(
   // Merge onto existing for a correct recompute (fields not in this PATCH
   // keep their stored values).
   const merged = {
-    suppliers: (data.suppliers ?? existing.suppliers) as unknown,
-    step1Kg: (data.step1Kg ?? existing.step1Kg) as number | null,
-    step2Kg: (data.step2Kg ?? existing.step2Kg) as number | null,
-    step3Kg: (data.step3Kg ?? existing.step3Kg) as number | null,
-    step4Kg: (data.step4Kg ?? existing.step4Kg) as number | null,
-    refOilPct: (data.refOilPct ?? existing.refOilPct) as number | null,
-    moisturePct: (data.moisturePct ?? existing.moisturePct) as number | null,
-    systemOilKgOverride: (data.systemOilKgOverride ?? existing.systemOilKgOverride) as number | null,
+    suppliers: (data.suppliers !== undefined ? data.suppliers : existing.suppliers) as unknown,
+    step1Kg: (data.step1Kg !== undefined ? data.step1Kg : existing.step1Kg) as number | null,
+    step2Kg: (data.step2Kg !== undefined ? data.step2Kg : existing.step2Kg) as number | null,
+    step3Kg: (data.step3Kg !== undefined ? data.step3Kg : existing.step3Kg) as number | null,
+    step4Kg: (data.step4Kg !== undefined ? data.step4Kg : existing.step4Kg) as number | null,
+    refOilPct: (data.refOilPct !== undefined ? data.refOilPct : existing.refOilPct) as number | null,
+    moisturePct: (data.moisturePct !== undefined ? data.moisturePct : existing.moisturePct) as number | null,
+    systemOilKgOverride: (data.systemOilKgOverride !== undefined ? data.systemOilKgOverride : existing.systemOilKgOverride) as number | null,
   };
   data.yield = yieldSnapshotFrom(merged) as unknown as Prisma.InputJsonValue;
   if (data.suppliers !== undefined) {
     data.suppliers = data.suppliers as unknown as Prisma.InputJsonValue;
   }
 
-  const result = await safeDbCall(() =>
-    // `data` is built dynamically (only the fields the caller sent), so
-    // cast at the call site rather than fighting Prisma's generated types.
-    prisma.mfgBatch.update({ where: { id: params.id }, data: data as any }) // eslint-disable-line @typescript-eslint/no-explicit-any
-  );
-
+  const result = await safeDbCall(()=>createOnce(body.clientId,"mfg.edit:"+params.id,async tx=>{
+    const saved=await tx.mfgBatch.update({where:{id:params.id,updatedAt:existing.updatedAt},data:data as Prisma.MfgBatchUpdateInput});
+    await writeAudit(tx,user,"EDIT","MfgBatch",saved.id,"Updated manufacturing batch",existing,saved);
+    return saved;
+  }));
+  if(result.ok&&!result.data)return NextResponse.json({data:null,duplicate:true});
   if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: 503 });
+    return NextResponse.json({ error: "Could not complete the operation. Retry with the original entry." }, { status: 503 });
   }
   return NextResponse.json({ data: result.data });
 }
