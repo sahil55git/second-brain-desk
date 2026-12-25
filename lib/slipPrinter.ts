@@ -1,3 +1,4 @@
+import {recordEvent} from "./deviceLog";
 // The counter slip printer of THIS device (Android app): one paired Bluetooth receipt printer that
 // Save & Print sends to straight away, with no print window and no settings on the way.
 //  - chosen once (or picked by itself when exactly one paired receipt printer is found; label printers
@@ -192,7 +193,7 @@ export function printSlip(doc: ReceiptDoc, shop: ShopInfo, cfgIn?: SlipPrinterCf
   const key=JSON.stringify([cfgIn?.id,copies,doc,shop]);
   const pending=printing.get(key);
   if(pending)return pending;
-  const work=sendSlip(doc,shop,cfgIn,copies).finally(()=>printing.delete(key));
+  const work=sendSlip(doc,shop,cfgIn,copies).catch(error=>{recordEvent("Printer interrupted");throw error}).finally(()=>printing.delete(key));
   printing.set(key,work);
   return work;
 }

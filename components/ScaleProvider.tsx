@@ -1,5 +1,6 @@
 "use client";
 
+import {recordEvent} from "@/lib/deviceLog";
 import { bridgeNeedsRestart } from "@/lib/deviceChecks";
 import { retryDelay, DEAD_MS } from "@/lib/scaleLink";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -57,9 +58,11 @@ export function ScaleProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    let wasOpen=false, interrupted=false;
     let closed = false, attempt=0,lastPacket=Date.now();
     const retry=()=>{
       if(closed)return;
+      if(wasOpen){recordEvent("Bridge interrupted");interrupted=true;wasOpen=false}
       setConnected(false);
       setReadings(prev=>Object.keys(prev).length?{}:prev);
       setStatuses(prev=>Object.keys(prev).length?{}:prev);
@@ -73,7 +76,7 @@ export function ScaleProvider({ children }: { children: React.ReactNode }) {
         const socket=new WebSocket(socketUrl);
         ws=socket;
         lastPacket=Date.now();
-        ws.onopen = () => { if(!closed&&socket===ws){lastPacket=Date.now();setConnected(true)} };
+        ws.onopen = () => { if(!closed&&socket===ws){if(interrupted)recordEvent("Bridge restored");interrupted=false;wasOpen=true;lastPacket=Date.now();setConnected(true)} };
         ws.onmessage = (event) => {
           if(closed||socket!==ws)return;
           try {

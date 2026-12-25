@@ -62,13 +62,17 @@ export default function InsightsDesk() {
   const today = useMemo(() => businessDate(Date.now()), []);
   const feats = useFeatures().state;
   const [tab, setTab] = useState<Tab>("yield");
+  const [ready, setReady] = useState(false);
   const [data, setData] = useState<BizData | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     const t = window.location.hash.slice(1) as Tab;
     if (TABS.some((x) => x.key === t)) setTab(t);
+    setReady(true);
   }, []);
+  const needHistory=ready&&tab!=="bank"&&!data;
   useEffect(() => {
+    if(!needHistory)return;
     fetch(`/api/reports/hub?from=${shift(today, -180)}&to=${today}`)
       .then(async (r) => {
         const j = await r.json().catch(() => ({}));
@@ -76,7 +80,7 @@ export default function InsightsDesk() {
         setData(j.data);
       })
       .catch((e: Error) => setErr(e.message));
-  }, [today]);
+  }, [today,needHistory]);
   useEffect(() => {
     if (!tabOn(feats, tab)) { const first = TABS.find((t) => tabOn(feats, t.key)); if (first) setTab(first.key); }
   }, [feats, tab]);
@@ -96,7 +100,7 @@ export default function InsightsDesk() {
         ))}
       </nav>
       {err && <div className="hub-banner">{err}</div>}
-      {!data && !err && <p className="hub-m">Loading…</p>}
+      {tab!=="bank" && !data && !err && <p className="hub-m">Loading…</p>}
       {data && tab === "yield" && <YieldTab d={data} today={today} />}
       {data && tab === "stock" && <StockTab d={data} today={today} />}
       {data && tab === "profit" && <ProfitTab d={data} today={today} />}
@@ -523,11 +527,11 @@ function BankTab() {
               {!res.bankOnly.length && <tr><td colSpan={4} className="hub-m">No unpaired bank rows</td></tr>}</tbody></>)}
             {show === "reg" && (<><thead><tr><th>Date</th><th>Entry</th><th className="r">Amount</th><th /></tr></thead>
               <tbody>{res.registerOnly.map((e) => <tr key={e.id}><td>{dmy(e.date)}</td><td>{e.kind.replace("_", " ").toLowerCase()} · {e.partyName || e.itemLabel || e.item || ""} <span className="hub-m small">({e.paymentMode})</span></td><td className="r">{rs(e.amountInr)}</td><td><a className="hub-btn sm" href={`/register?date=${e.date}`}>Check / edit</a></td></tr>)}
-              {!res.registerOnly.length && <tr><td colSpan={4} className="hub-m">Every UPI / bank entry is in the statement ✓</td></tr>}</tbody></>)}
+              {!res.registerOnly.length && <tr><td colSpan={4} className="hub-m">No unpaired register rows in this period</td></tr>}</tbody></>)}
             {show === "ok" && (<><thead><tr><th>Bank date</th><th>Bank</th><th>Register</th><th className="r">Amount</th></tr></thead>
               <tbody>{res.matched.map((m) => <tr key={m.bank.i}><td>{dmy(m.bank.date)}{m.dayGap ? <span className="hub-m small"> ({m.dayGap}d)</span> : null}</td><td>{m.bank.desc}</td><td>{m.entry.partyName || m.entry.itemLabel || m.entry.kind}</td><td className="r">{amt(m.bank.amount)}</td></tr>)}</tbody></>)}
           </table></div>
-          <p className="hub-m small">A match = the same amount within 2 days. Cash entries are not compared; pigmee and owner draws are left out.</p>
+          <p className="hub-m small">Cash, pigmee and owner draws are excluded. Check dates and references before making corrections.</p>
         </>
       )}
     </>

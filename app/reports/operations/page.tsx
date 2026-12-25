@@ -1,4 +1,5 @@
 "use client";
+import { recordEvent } from "@/lib/deviceLog";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import type { OpsView } from "@/lib/operationsServer";
@@ -281,6 +282,7 @@ export default function Operations() {
     [tick, refresh] = useState(0),
     [stamp, time] = useState("");
   useEffect(() => {
+    let failed = false;
     let active = true,
       busy = false,
       controller: AbortController | undefined;
@@ -302,6 +304,8 @@ export default function Operations() {
           );
         const result = await r.json();
         if (active) {
+          if (failed) recordEvent("Report restored");
+          failed = false;
           set(result);
           fail("");
           time(
@@ -312,6 +316,8 @@ export default function Operations() {
         }
       } catch (e) {
         if (active) {
+          failed = true;
+          recordEvent("Report unavailable");
           if (!navigator.onLine) fail("Offline. Reconnecting automatically.");
           else {
             set(null);
@@ -551,8 +557,7 @@ function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
       )}
       <details>
         <summary>
-          14-day review · {h.cash.length} cash differences · {flagged.length}{" "}
-          stock items
+          14-day review · Cash ({h.cash.length}) · Stock ({flagged.length})
         </summary>
         <p>
           {h.from} to {d.today} · {h.counted} of 14 cash counts
@@ -578,7 +583,8 @@ function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
         {flagged.map((p) => (
           <details key={p.name} className={styles.product}>
             <summary>
-              {p.name} · {p.exceptions.length} nights to review
+              {p.name} · {p.exceptions.length}{" "}
+              {p.exceptions.length === 1 ? "night" : "nights"} to review
             </summary>
             {p.checked > 0 && (
               <p>

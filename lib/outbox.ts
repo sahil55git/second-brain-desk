@@ -1,3 +1,4 @@
+import {recordEvent} from "./deviceLog";
 // Saving without internet, for the Job-work desk, Manufacturing and barrel weighing (typed
 // weights). An entry that cannot reach the server is kept on this phone / computer and sent
 // when the internet is back, in the order it was made.
@@ -80,7 +81,7 @@ function write(key:string,rows:unknown[]){
   if(window.localStorage.getItem(key)!==value)throw Error("Verification failed");
   window.dispatchEvent(new CustomEvent(OUT_EVENT));
   return true;
- } catch{return false}
+ } catch{recordEvent("Device storage failure");return false}
 }
 async function send(url:string,method:string,body:string){
  const controller=new AbortController();
@@ -109,6 +110,7 @@ export async function outboxSend<T = unknown>(o: { desk: OutDesk; label: string;
     const r = enqueue(outbox(), { id, desk: o.desk, label: o.label, url: o.url, method, body, at: Date.now() });
     if (r.full) throw new Error(`${OUT_MAX} entries are already waiting for the internet. Connect before entering more.`);
     if (!write(OUT_KEY,r.queue)) throw Error("Device storage failed. Check saved records before retrying. Keep app data.");
+    recordEvent("Offline save waiting");
     return { queued: true };
   };
   // earlier entries first, so things arrive in the order they were made
@@ -146,6 +148,7 @@ export async function flushOutbox(): Promise<number> {
       }
       const v = verdict(status);
       if (v === "wait") break;
+      if(v==="refused")recordEvent("Entry refused");
       if(v==="refused"&&!write(REFUSED_KEY,[...outboxRefused().filter(r=>r.id!==it.id),{id:it.id,desk:it.desk,label:it.label,error,at:it.at}].slice(-50)))break;
       if(!write(OUT_KEY,outbox().filter(x=>x.id!==it.id)))break;
       if(v==="sent")sent++;

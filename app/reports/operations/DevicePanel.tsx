@@ -1,4 +1,5 @@
 "use client";
+import { recentEvents } from "@/lib/deviceLog";
 import { useState, useEffect } from "react";
 import { useScale } from "@/components/ScaleProvider";
 import { linkLabel } from "@/lib/scaleLink";
@@ -37,6 +38,7 @@ export default function DevicePanel() {
     const id = setInterval(() => tick(Date.now()), 3000);
     return () => clearInterval(id);
   }, []);
+  const events = recentEvents();
   const status = receiptStatus(reports.check, reports.drill, now);
   async function load(files: File[]) {
     fail("");
@@ -62,7 +64,7 @@ export default function DevicePanel() {
         {readingStatus(
           selectedReading?.receivedAt,
           selectedReading?.stable,
-          now,
+          Date.now(),
         )}
       </p>
       <p>
@@ -126,6 +128,16 @@ export default function DevicePanel() {
       <a href="/register/counter">
         Check Bill sync under the cashier’s own login ↗
       </a>
+      <details>
+        <summary>Recent device events ({events.length})</summary>
+        {!events.length && <p>No events recorded on this device.</p>}
+        {events.map((e, i) => (
+          <p key={i}>
+            {fmt(e.at / 1000)} IST · {e.code}
+            {e.count > 1 ? " × " + e.count : ""}
+          </p>
+        ))}
+      </details>
       <h3>Backups</h3>
       <a href="/api/backup">↓ Download private records ZIP</a>
       <p>
