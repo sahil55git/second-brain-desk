@@ -8,6 +8,9 @@ export const events = [
   "Report unavailable",
   "Report restored",
   "Entry refused",
+  "App error",
+  "Recovery storage failure",
+  "LAN copy unavailable",
 ] as const;
 type Code = (typeof events)[number];
 type RecordLine = { code: Code; at: number; count: number };

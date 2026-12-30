@@ -1,3 +1,4 @@
+import { defaultRollout, rollout } from "@/lib/rollout";
 import { NextRequest, NextResponse } from "next/server";
 import { businessDate } from "@/lib/register";
 import { dayRange, getUser, isValidDate } from "@/lib/registerServer";
@@ -86,6 +87,15 @@ export async function POST(req: NextRequest) {
             data:
               action === "allow" ? { approved: true } : { revoked: new Date() },
           });
+        } else if(action==="rollout"){
+          const flags=rollout(b.flags);
+          if(!flags)return fail("Check feature switches and Android build.");
+          key="desk-rollout";
+          await postingLock(tx,key);
+          before=rollout((await tx.appSetting.findUnique({where:{key}}))?.data)??defaultRollout;
+          if(JSON.stringify(before)!==JSON.stringify(rollout(b.previous)))return fail("Settings changed. Refresh first.",409);
+          await tx.appSetting.upsert({where:{key},create:{key,data:flags,updatedBy:u.username},update:{data:flags,updatedBy:u.username}});
+          after=flags;
         } else if (action === "policy") {
           const idle = minutes(b.idle);
           if (idle === null || typeof b.approval !== "boolean")

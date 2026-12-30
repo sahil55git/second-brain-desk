@@ -202,6 +202,8 @@ public class MahadevScalePlugin extends Plugin {
             return;
         }
         final String target = want.toUpperCase(Locale.ROOT);
+        try { ContextCompat.startForegroundService(getContext(), new Intent(getContext(), ScaleService.class)); }
+        catch (RuntimeException denied) { android.util.Log.w("DeskScale", "Foreground service unavailable"); }
         BluetoothSocket old = null;
         synchronized (lock) {
             if (!target.equals(wanted)) {
@@ -252,7 +254,11 @@ public class MahadevScalePlugin extends Plugin {
         return r;
     }
 
+    private void stopServiceLink() {
+        try { getContext().stopService(new Intent(getContext(), ScaleService.class)); } catch (RuntimeException ignored) {}
+    }
     private void stopAll(String why) {
+        stopServiceLink();
         BluetoothSocket s;
         List<PluginCall> calls;
         synchronized (lock) {
@@ -379,6 +385,7 @@ public class MahadevScalePlugin extends Plugin {
                 try { c.reject(err); } catch (Exception ignored) {}
             }
             if (NEED_PERMISSION.equals(err)) {
+                stopServiceLink();
                 // needs a person: stop until the page asks again
                 synchronized (lock) {
                     wanted = null;

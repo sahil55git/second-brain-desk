@@ -1,0 +1,10 @@
+[Unit]
+Description=Mahadev isolated recovery verification
+OnFailure=mahadev-failure@%p.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/mahadev/drill.env
+ExecStart=/bin/bash %h/.local/lib/mahadev/desk-backup.sh verify
+UMask=0077
+NoNewPrivileges=yes

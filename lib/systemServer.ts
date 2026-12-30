@@ -1,3 +1,4 @@
+import { defaultRollout, rollout } from "@/lib/rollout";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { loadClosing } from "./closingServer";
@@ -80,7 +81,7 @@ export async function systemReport(date: string, page: number) {
         timeout: 15000,
       }),
       prisma.appSetting.findMany({
-        where: { key: { in: ["staff-enrol", "staff-idle"] } },
+        where: { key: { in: ["staff-enrol", "staff-idle","desk-rollout"] } },
       }),
       prisma.deskLogin.findMany({
         where: { revoked: null },
@@ -120,6 +121,7 @@ export async function systemReport(date: string, page: number) {
     ]);
   return {
     ...day,
+    flags:rollout(settings.find(r=>r.key==="desk-rollout")?.data)??defaultRollout,
     sessionApproval:
       settings.find((r) => r.key === "staff-enrol")?.data === true,
     idle: minutes(settings.find((r) => r.key === "staff-idle")?.data) ?? 0,

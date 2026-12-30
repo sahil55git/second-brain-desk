@@ -1,12 +1,35 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { counterChanged, pendingBills, sendTicket, syncBills, type Ticket } from "@/lib/counterOutbox";
+import {missingCopies} from "@/lib/counterJournal";
+import {revisionChanged} from "@/lib/rollout";
+import { restoreTicket, counterChanged, pendingBills, sendTicket, syncBills, type Ticket } from "@/lib/counterOutbox";
 
 export default function CounterSync({ user, k, refresh, holds, showAmount }: {
   user: string; k: (en: string, kn: string) => string;
   refresh: () => Promise<void>; holds: () => Promise<void>; showAmount: boolean;
 }) {
+  const [copies,recover]=useState<Ticket[]>([]);
+  useEffect(()=>{
+    let active=true,revision="",busy=false;
+    const check=async()=>{
+      if(!user||document.hidden||!navigator.onLine||busy)return;
+      busy=true;
+      try{
+        const r=await fetch("/api/register/revision",{cache:"no-store",signal:AbortSignal.timeout(8000)});
+        if(!active||!r.ok)return;
+        const v=await r.json();
+        if(!v.enabled||!active)return;
+        if(revisionChanged(revision,v.revision))await Promise.all([refresh(),holds()]);
+        revision=v.revision;
+      }catch{/* A dropped poll is retried without touching local bills. */}
+      finally{busy=false}
+    };
+    void check();
+    const timer=setInterval(check,10000);
+    window.addEventListener("online",check);
+    return ()=>{active=false;clearInterval(timer);window.removeEventListener("online",check)};
+  },[user,refresh,holds]);
   const [list, setList] = useState<Ticket[]>([]);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -16,6 +39,8 @@ export default function CounterSync({ user, k, refresh, holds, showAmount }: {
   const run = useRef<(one?: Ticket) => void>(() => {});
   useEffect(() => {
     let active = true, syncing = false;
+    recover([]);
+    try{void missingCopies(user,new Set(pendingBills(user).map(t=>t.body.clientId))).then(rows=>{if(active)recover(rows)}).catch(()=>{if(active)setFailed(true)})}catch{setFailed(true)}
     setLast([]);
     setOpen(false);
     setBusy(false);
@@ -63,7 +88,7 @@ export default function CounterSync({ user, k, refresh, holds, showAmount }: {
     if (open) dialog.current?.showModal();
     else dialog.current?.close();
   }, [open]);
-  const refused = failed || last.some(r => r.review) || list.some(t => t.error);
+  const refused = copies.length>0 || failed || last.some(r => r.review) || list.some(t => t.error);
   const title = refused ? k("Review", "ಪರಿಶೀಲಿಸಿ") : list.length ? k("Pending", "ಬಾಕಿ") : k("Synced", "ಸಿಂಕ್ ಆಗಿದೆ");
   const button = { minHeight: 44, padding: "6px 11px", borderRadius: 10, border: 0, background: "#164e54", color: "white" };
   return <>
@@ -72,6 +97,7 @@ export default function CounterSync({ user, k, refresh, holds, showAmount }: {
     <dialog ref={dialog} onClose={() => setOpen(false)} style={{ zIndex: 9000, margin: "auto", width: "min(92vw,420px)", maxHeight: "78vh", overflow: "auto", padding: 18, borderRadius: 16, border: 0, background: "white", color: "#17353a", fontSize: 16 }}>
       <button type="button" style={{ ...button, float: "right" }} onClick={() => setOpen(false)}>× {k("Close", "ಮುಚ್ಚಿ")}</button>
       <h3>{k("Bill sync", "ಬಿಲ್ ಸಿಂಕ್")}</h3>
+      {copies.filter(t=>t.body.counterUser===user).map(t=><p key={t.body.clientId}><button style={button} type="button" onClick={()=>{try{restoreTicket(user,t);recover(rows=>rows.filter(x=>x!==t))}catch{setFailed(true)}}}>↻ {k("Recover for review","ಪರಿಶೀಲನೆಗೆ ಮರುಪಡೆಯಿರಿ")} · {t.body.date} · {t.body.clientId.slice(-8)}</button></p>)}
       {failed && <p role="alert">{k("Cannot read storage. Keep device data and tell the owner.", "ಡೇಟಾ ಅಳಿಸಬೇಡಿ. ಮಾಲೀಕರಿಗೆ ತಿಳಿಸಿ.")}</p>}
       {last.map(r => <p key={r.bill}>{k("Synced", "ಸಿಂಕ್ ಆಗಿದೆ")} · {r.bill}
         {r.gst && <> · GST {r.gst}</>}

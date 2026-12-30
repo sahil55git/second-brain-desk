@@ -86,6 +86,9 @@ export default function DeviceSession() {
       timer = setInterval(poll, 60000);
     void poll();
     document.addEventListener("visibilitychange", poll);
+    const fault=()=>report(new CustomEvent("desk-event",{detail:"App error"}));
+    window.addEventListener("error",fault);
+    window.addEventListener("unhandledrejection",fault);
     window.addEventListener("desk-event", report);
     window.addEventListener("pointerdown", input, true);
     window.addEventListener("keydown", input, true);
@@ -94,6 +97,8 @@ export default function DeviceSession() {
       clearInterval(idle);
       clearInterval(timer);
       document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("error",fault);
+      window.removeEventListener("unhandledrejection",fault);
       window.removeEventListener("desk-event", report);
       window.removeEventListener("pointerdown", input, true);
       window.removeEventListener("keydown", input, true);
