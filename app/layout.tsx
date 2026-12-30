@@ -1,3 +1,4 @@
+import DeviceSession from "@/components/DeviceSession";
 import type { Metadata } from "next";
 import "./globals.css";
 import "./skins.css";
@@ -51,6 +52,7 @@ export default function RootLayout({
                   <NavDock />
                   <NativeBridge />
                   <WallGlass />
+                  <DeviceSession/>
                   <OutboxBar />
                   {children}
                   <PhoneNav />

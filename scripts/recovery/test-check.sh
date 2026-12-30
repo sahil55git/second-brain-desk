@@ -23,3 +23,11 @@ touch -d '1 hour' "$dir/database.cms"
 reject
 echo damaged >> "$dir/database.cms"
 reject
+export HOME="$DESK_BACKUP_DIR" XDG_STATE_HOME="$DESK_BACKUP_DIR/state"
+mkdir -p "$HOME/.config/mahadev"
+printf '%s\n' '#!/bin/sh' 'echo "$1" > "$HOME/called"' > "$HOME/.config/mahadev/on-failure"
+chmod 700 "$HOME/.config/mahadev/on-failure"
+ln -s /bin/true "$HOME/notify-send"
+PATH="$HOME:$PATH" bash failure.sh mahadev-check
+grep -qx mahadev-check "$HOME/called"
+grep -q '"job":"mahadev-check"' "$XDG_STATE_HOME/mahadev/mahadev-check-failure.json"

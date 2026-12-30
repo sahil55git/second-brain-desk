@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
-import { claimOp, releaseOp } from "@/lib/clientOp";
+import {replayGuard} from "@/lib/deskPosting";
 import { defaultPaySplit, expectedSettlementWithRate, STANDARD_RATE } from "@/lib/calculations";
 import { parseMoney, parsePositive, staffRateOk } from "@/lib/editRules";
 import { rupees, writeAudit } from "@/lib/auditServer";
@@ -52,12 +52,10 @@ export async function POST(
   }
 
   // a payment kept offline and sent again: answer "already saved" instead of "already paid"
-  const replay = await claimOp(body.clientId, "jobwork.settle");
-  if (replay === "unavailable") return NextResponse.json({ error: "Cannot check for duplicates. Retry with the same device." }, { status: 503 });
-  if (replay === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
-
   const result = await safeDbCall(() =>
     prisma.$transaction(async (tx) => {
+      const replay=await replayGuard(tx,body.clientId,"jobwork.settle");
+      if(replay.duplicate)return {kind:"duplicate" as const};
       const entry = await tx.jobWorkIntake.findUnique({ where: { id: params.id } });
       if (!entry) return { kind: "missing" as const };
       if (entry.settled && !user.isOwner) return { kind: "paid" as const };
@@ -106,15 +104,17 @@ export async function POST(
         entry,
         after
       );
+      await replay.commit();
       return { kind: "done" as const, row: after, due };
     })
   );
 
-  if (!result.ok || result.data.kind !== "done") await releaseOp(body.clientId);
+
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 503 });
   }
   switch (result.data.kind) {
+    case "duplicate": return NextResponse.json({data:null,duplicate:true});
     case "missing":
       return NextResponse.json({ error: "Job-work entry not found" }, { status: 404 });
     case "paid":

@@ -12,7 +12,9 @@ vi.mock("@/lib/attachmentServer", () => ({ missingTable: () => false, TABLE_HINT
 vi.mock("@/lib/db", () => {
   const withBarrels = (r: Row) => ({ ...r, barrels: db.barrels.filter((b) => b.receiptId === r.id).sort((a, b) => a.seq - b.seq) });
   const prisma = {
+    $queryRaw:async()=>[],
     clientOp: {
+      findUnique:async({where}:Row)=>db.ops.includes(where.id)?{kind:where.id.startsWith("cw")?"barrel.weigh":"barrel.lot"}:null,
       create: async ({ data }: Row) => {
         if (db.ops.includes(data.id)) throw Object.assign(new Error("dup"), { code: "P2002" });
         db.ops.push(data.id);

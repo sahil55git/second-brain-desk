@@ -4,6 +4,7 @@
 // functions and windows they get, and which data is hidden. The server
 // enforces pages, functions, other-users' entries and rates; hiding totals,
 // profit and udhaar is on-screen only (see lib/access.ts).
+import {setOperator} from "@/lib/operatorQueue";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { BUILTIN_PROFILES, MASK, OWNER_PERMS, effectivePerms, type FnKey, type HideKey, type PageKey, type Perms, type WinKey } from "@/lib/access";
@@ -43,6 +44,12 @@ export default function AccessProvider({ children }: { children: React.ReactNode
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sessionOwner = (session?.user as any)?.role === "OWNER";
   const login = (session?.user as { username?: string } | undefined)?.username;
+  useEffect(()=>{
+    setOperator(login||"");
+    window.dispatchEvent(new Event("outbox-change"));
+    window.dispatchEvent(new Event("qr-queue"));
+    return ()=>setOperator("");
+  },[login]);
   const [live, setLive] = useState<AccessCtx & { login: string } | null>(null);
 
   useEffect(() => {

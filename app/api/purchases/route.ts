@@ -1,3 +1,4 @@
+import {postDocument} from "@/lib/deskPosting";
 import { gate } from "@/lib/staffGate";
 // Purchase bills (erp-architecture-plan.md, Phase 2). Like Sales but the
 // bill number comes from the SUPPLIER (we don't allocate it), so there's no
@@ -75,7 +76,7 @@ export async function POST(req: NextRequest) {
   }
 
   const result = await safeDbCall(() =>
-    prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    prisma.$transaction(async (tx: Prisma.TransactionClient) => postDocument(tx,user,"PurchaseBill",body,id=>tx.purchaseBill.findUnique({where:{id},include:{party:{select:{id:true,name:true}},lineItems:true}}),async()=> {
       const party = await tx.party.findUnique({ where: { id: partyId } });
       if (!party) throw new Error("Party not found");
 
@@ -137,10 +138,11 @@ export async function POST(req: NextRequest) {
         },
         include: { lineItems: true, party: { select: { id: true, name: true } } },
       });
-    })
+    }))
   );
 
   if (!result.ok) {
+    if (/Save reference conflict|Invalid save reference/.test(result.error))return NextResponse.json({error:"Check the previous save before retrying."},{status:409});
     if (result.error.includes("Duplicate supplier bill")) return NextResponse.json({ error: "This supplier bill number already exists for the financial year." }, { status: 409 });
     const status = result.error.includes("Party not found") ? 400 : 503;
     return NextResponse.json({ error: result.error }, { status });

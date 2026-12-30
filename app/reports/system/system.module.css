@@ -1,0 +1,43 @@
+main nav.tabs {
+  grid-template-columns: 1.35fr 1fr 1fr;
+}
+main section.hero {
+  background: #143f40;
+  color: white;
+  padding: 18px;
+}
+.hero small {
+  color: #b7dbcf;
+  letter-spacing: 0.11em;
+}
+.hero h2 {
+  margin-top: 5px;
+}
+.hero p {
+  margin-bottom: 15px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-bottom: 1px solid #dfece9;
+  padding: 12px 0;
+}
+.check strong {
+  font-variant-numeric: tabular-nums;
+}
+.check + p {
+  margin: 14px 0;
+}
+main:has(.tabs) button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+main:has(.tabs) input[type="checkbox"] {
+  width: 24px;
+  accent-color: #114644;
+}
+main:has(.tabs) section button {
+  margin: 6px 0;
+}

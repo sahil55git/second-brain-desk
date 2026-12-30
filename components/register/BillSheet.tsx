@@ -5,6 +5,7 @@
 // uses, so a bill made here is an ordinary sale: stock, numbering and GST are
 // the same. Holding never touches stock.
 
+import {postWithRetry} from "@/lib/operatorQueue";
 import { useEffect, useMemo, useState } from "react";
 import { computeLine, computeTotals, gstTreatment, type GstLineInput } from "@/lib/gst";
 import { blankLine, type DraftLine } from "@/lib/smartLines";
@@ -143,7 +144,7 @@ export default function BillSheet({
     if (clean.length === 0) return setError(T("Add at least one line with a name and quantity.", "ಹೆಸರು ಮತ್ತು ಪ್ರಮಾಣದೊಂದಿಗೆ ಕನಿಷ್ಠ ಒಂದು ಸಾಲು ಸೇರಿಸಿ."));
     setBusy(true);
     try {
-      const res = await fetch("/api/sales", {
+      const res = await postWithRetry("/api/sales", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

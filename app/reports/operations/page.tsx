@@ -289,6 +289,7 @@ export default function Operations() {
     async function load() {
       if (!active || busy || document.hidden) return;
       busy = true;
+      const started=performance.now();
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 20000);
       try {
@@ -307,6 +308,7 @@ export default function Operations() {
           if (failed) recordEvent("Report restored");
           failed = false;
           set(result);
+          window.dispatchEvent(new CustomEvent("desk-event",{detail:{code:"Dashboard load",duration:Math.round(performance.now()-started)}}));
           fail("");
           time(
             new Date().toLocaleTimeString("en-IN", {
@@ -627,6 +629,7 @@ function Today({ d }: { d: Extract<OpsView, { view: "today" }> }) {
         </details>
       )}
       <div className={styles.row}>
+        <a href="/reports/system">⚙ System checks</a>
         <a href="/command/manager">Daily Manager ↗</a>
         <span>Schedule {d.scheduled ? "on" : "off"}</span>
       </div>

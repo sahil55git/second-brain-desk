@@ -1,0 +1,8 @@
+[Unit]
+Description=Local alert for failed Mahadev job %i
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/.local/lib/mahadev/failure.sh %i
+UMask=0077
+NoNewPrivileges=yes

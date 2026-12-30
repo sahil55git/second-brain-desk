@@ -21,6 +21,7 @@ export const authOptions: AuthOptions = {
       name: "Credentials",
       credentials: {
         username: { label: "Username", type: "text" },
+        device: {label:"Device",type:"text"},
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
@@ -51,7 +52,12 @@ export const authOptions: AuthOptions = {
         const valid = await bcrypt.compare(password, result.data.passwordHash);
         if (!valid) return failed();
 
+        const deskLogin=result.data.role==="STAFF"?await prisma.deskLogin.create({data:{
+          username,device:String(credentials?.device||"Unlabelled").slice(0,80),
+          approved:(await prisma.appSetting.findUnique({where:{key:"staff-enrol"}}))?.data!==true
+        }}):null;
         return {
+          deskLogin:deskLogin?.id,
           id: result.data.id,
           name: result.data.name,
           username: result.data.username,
@@ -63,6 +69,7 @@ export const authOptions: AuthOptions = {
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
+        token.deskLogin=(user as {deskLogin?:string}).deskLogin;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         token.role = (user as any).role;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -1,3 +1,4 @@
+import {postDocument} from "@/lib/deskPosting";
 import { gate, restricted, unavailable } from "@/lib/staffGate";
 import { getUser } from "@/lib/registerServer";
 import { parseCounterConfig } from "@/lib/counterConfig";
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
     if (normalizeMode(paymentMode, "CASH") === "CREDIT" && cfg.staffLocks.includes("udhaar")) return restricted(user, "Invoice credit locked");
   }
   const result = await safeDbCall(() =>
-    prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    prisma.$transaction(async (tx: Prisma.TransactionClient) => postDocument(tx,user,"SalesInvoice",body,id=>tx.salesInvoice.findUnique({where:{id},include:{party:{select:{id:true,name:true}},lineItems:true}}),async()=> {
       // Load party (for state) and settings (for business state + numbering).
       const party = await tx.party.findUnique({ where: { id: partyId } });
       if (!party) throw new Error("Party not found");
@@ -146,10 +147,11 @@ export async function POST(req: NextRequest) {
           party: { select: { id: true, name: true } },
         },
       });
-    })
+    }))
   );
 
   if (!result.ok) {
+    if (/Save reference conflict|Invalid save reference/.test(result.error))return NextResponse.json({error:"Check the previous save before retrying."},{status:409});
     // A bad partyId surfaces as "Party not found" from the transaction.
     const status = result.error.includes("Party not found") ? 400 : 503;
     return NextResponse.json({ error: result.error }, { status });

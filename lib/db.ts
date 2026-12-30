@@ -58,6 +58,7 @@ export async function safeDbCall<T = any>(
     return { ok: true, data };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown database error";
+    if (message.includes("DAY_SEALED"))return {ok:false,error:"Day locked. Ask the owner to reopen it in System checks before retrying."};
     return { ok: false, error: `Database not connected yet. (${message})` };
   }
 }

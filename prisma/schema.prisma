@@ -1463,3 +1463,43 @@ model GstPurchaseInfo {
   updatedBy     String?
   updatedAt     DateTime @updatedAt
 }
+
+// Per-login revocation and optional supervisor approval. No passwords or token material.
+model DeskLogin {
+  id String @id @default(cuid())
+  username String
+  device String
+  started DateTime @default(now())
+  revoked DateTime?
+  approved Boolean @default(true)
+  @@index([username,started])
+}
+model DeskSeal {
+  date String @id
+  by String
+  at DateTime @default(now())
+  approval String
+}
+model DeskReceipt {
+  key String @id
+  fingerprint String
+  record String
+  at DateTime @default(now())
+}
+model DeskEvent {
+  id String @id @default(cuid())
+  login String
+  code String
+  duration Int?
+  at DateTime @default(now())
+  @@index([at])
+}
+model DeskRollup {
+  date String @id
+  credit BigInt
+  pending Int
+}
+model DeskUpgrade {
+  version String @id
+  at DateTime @default(now())
+}

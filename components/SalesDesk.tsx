@@ -4,6 +4,7 @@
 // from Item masters (or free-text lines), see the CGST/SGST vs IGST split
 // update live as you type, save it (server allocates the invoice number and
 // re-computes GST authoritatively), and print a clean invoice.
+import {postWithRetry} from "@/lib/operatorQueue";
 import { useFeatures } from "@/lib/useFeatures";
 import { businessDate } from "@/lib/register";
 import PrintButton from "@/components/print/PrintButton";
@@ -241,7 +242,7 @@ export default function SalesDesk({
     }
     setSaving(true);
     try {
-      const res = await fetch("/api/sales", {
+      const res = await postWithRetry("/api/sales", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

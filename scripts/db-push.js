@@ -18,7 +18,7 @@ if (status !== 0) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8000);
   status = push();
 }
-if (status === 0) process.exit(0);
+if (status === 0) { if (process.env.VERCEL_ENV === "production") require("./upgrade"); process.exit(0); }
 if (process.env.VERCEL_ENV === "production") {
   console.error("[db-push] FAILED twice. Stopping this production build so the live site keeps the version that matches its database. Run `npx prisma db push` against the production database, or fix the schema, then redeploy.");
   process.exit(1);

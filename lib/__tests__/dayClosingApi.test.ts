@@ -17,6 +17,7 @@ vi.mock("@/lib/registerServer", () => ({
 vi.mock("@/lib/db", () => {
   const none = async () => [];
   const tx = {
+    deskUpgrade:{findUnique:async()=>null},
     registerEntry: { findMany: none, groupBy: none },
     expense: { findMany: none },
     jobWorkIntake: { findMany: none },

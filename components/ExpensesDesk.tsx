@@ -2,6 +2,7 @@
 
 // Expense recording (erp-architecture-plan.md, Phase 2). Simple dated
 // category/amount log, optionally linked to a party (transporter, landlord).
+import {postWithRetry} from "@/lib/operatorQueue";
 import PrintButton from "@/components/print/PrintButton";
 import { businessDate } from "@/lib/register";
 import { useMemo, useState } from "react";
@@ -101,7 +102,7 @@ export default function ExpensesDesk({
     if (!Number.isFinite(amt) || amt <= 0) return setError("Enter a positive amount.");
     setSaving(true);
     try {
-      const res = await fetch("/api/expenses", {
+      const res = await postWithRetry("/api/expenses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

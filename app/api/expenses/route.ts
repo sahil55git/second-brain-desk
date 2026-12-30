@@ -1,7 +1,7 @@
+import {postDocument} from "@/lib/deskPosting";
 import { gate, restricted, unavailable } from "@/lib/staffGate";
 import { getUser } from "@/lib/registerServer";
 import { staffLimit } from "@/lib/approval";
-import { writeAudit } from "@/lib/auditServer";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Enter this expense in Quick Register for owner approval." }, { status: 403 });
     }
   }
-  const result = await safeDbCall(() => prisma.$transaction(async tx => {
+  const result = await safeDbCall(() => prisma.$transaction(async tx => postDocument(tx,user,"Expense",body,id=>tx.expense.findUnique({where:{id},include:{party:{select:{id:true,name:true}}}}),async()=> {
     const saved = await tx.expense.create({
       data: {
         date,
@@ -64,11 +64,12 @@ export async function POST(req: NextRequest) {
       },
       include: { party: { select: { id: true, name: true } } },
     });
-    await writeAudit(tx, user, "CREATE", "Expense", saved.id, saved.category + " ₹" + amount, null, saved);
+
     return saved;
-  }));
+  })));
 
   if (!result.ok) {
+    if (/Save reference conflict|Invalid save reference/.test(result.error))return NextResponse.json({error:"Check the previous save before retrying."},{status:409});
     return NextResponse.json({ error: result.error }, { status: 503 });
   }
   return NextResponse.json({ data: result.data }, { status: 201 });

@@ -1,3 +1,4 @@
+import {setOperator,personalKey} from "../operatorQueue";
 import { vi, it, expect, beforeEach, afterEach } from "vitest";
 import {
   outboxSend,
@@ -18,7 +19,7 @@ const job = {
   json: { seedKg: 12 },
 };
 beforeEach(() => {
-  rows.clear();
+  setOperator("first");rows.clear();
   vi.stubGlobal("window", { localStorage: device, dispatchEvent: vi.fn() });
   vi.stubGlobal("CustomEvent", Event);
   vi.stubGlobal("navigator", { onLine: true });
@@ -46,8 +47,17 @@ it("does not claim success on quota failure or replace unreadable records", asyn
     throw Error("quota");
   });
   await expect(outboxSend(job)).rejects.toThrow("storage");
-  rows.set(OUT_KEY, "corrupt");
+  rows.set(personalKey(OUT_KEY), "corrupt");
   expect(storageProblem()).toBe(true);
   await expect(outboxSend(job)).rejects.toThrow("storage");
-  expect(rows.get(OUT_KEY)).toBe("corrupt");
+  expect(rows.get(personalKey(OUT_KEY))).toBe("corrupt");
+});
+
+it("keeps a waiting job with its original operator on a shared tablet",async()=>{
+ vi.stubGlobal("navigator",{onLine:false});
+ await outboxSend(job);
+ setOperator("second");
+ expect(outbox()).toEqual([]);
+ setOperator("first");
+ expect(outbox()).toHaveLength(1);
 });

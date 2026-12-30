@@ -9,6 +9,7 @@ export const AUDIT_ENTITIES = [
   "Item",
   "JobWorkIntake",
   "MfgBatch",
+  "SystemControl",
   "JobWorkDayOutput",
   "DailyClosing",
   "RegisterEntry",

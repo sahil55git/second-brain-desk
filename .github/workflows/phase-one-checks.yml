@@ -35,6 +35,8 @@ jobs:
           DESK_TEST_DB: local_ci
         run: |
           npx prisma db push --skip-generate
+          node scripts/upgrade.js
+          node scripts/upgrade.js
           npx vitest run lib/__tests__/postingDb.test.ts
           npx vitest run lib/__tests__/staffDb.test.ts
           npx vitest run lib/__tests__/ownerReviewDb.test.ts
