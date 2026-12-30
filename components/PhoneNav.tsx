@@ -52,7 +52,7 @@ export default function PhoneNav() {
   ].filter((t) => t.key === "home" || acc.page(t.key as PageKey));
   const active =
     path.startsWith("/register") ? "register" : path.startsWith("/stock") ? "stock" : path.startsWith("/reports") ? "reports" : path === "/" ? (desk === "parties" ? "parties" : desk === "jobwork" ? "jobwork" : "home") : "";
-  const showFab = path !== "/reports/system" && !path.startsWith("/register") && acc.page("register") && acc.fn("sale");
+  const showFab = path !== "/reports/system" && path !== "/reports/command" && !path.startsWith("/register") && acc.page("register") && acc.fn("sale");
 
   return (
     <>

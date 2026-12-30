@@ -251,3 +251,20 @@ it.runIf(db)("preserves audit history and publishes only committed counter chang
  await expect(prisma.auditLog.deleteMany({where:{id:"never"}})).rejects.toThrow("append only");
  await expect(prisma.auditLog.updateMany({where:{id:"never"},data:{summary:"bad"}})).rejects.toThrow("append only");
 });
+
+it.runIf(db)("builds the owner command view, deduplicates follow-ups and records completion",async()=>{
+ const {GET,POST}=await import("@/app/api/reports/command/route");
+ const url="http://localhost/api/reports/command?date=2025-03-06";
+ const report=()=>GET(new NextRequest(url)).then(r=>r.json());
+ const act=(body:object)=>POST(new NextRequest(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}));
+ const task={text:"Check return",due:"2025-03-07"};
+ const result=await Promise.all([act(task),act(task)]);
+ expect(result.map(r=>r.status)).toEqual([200,200]);
+ const view=await report();
+ expect(view.repeat).toEqual([{bill:701,count:3}]);
+ expect(view.tasks).toHaveLength(1);
+ const id=view.tasks[0].id;
+ expect((await act({id})).status).toBe(200);
+ expect((await report()).tasks).toHaveLength(0);
+ expect(await prisma.auditLog.count({where:{entity:"OwnerReview",entityId:id}})).toBe(2);
+});

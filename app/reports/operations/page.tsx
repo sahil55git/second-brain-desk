@@ -362,6 +362,7 @@ export default function Operations() {
       <header>
         <div className={styles.row}>
           <h1>Owner operations</h1>
+          <a href="/reports/command">◫ Owner command ↗</a>
           <a href="/reports">Reports ↗</a>
         </div>
         <nav>

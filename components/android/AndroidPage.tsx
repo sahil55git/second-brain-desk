@@ -48,11 +48,15 @@ export default function AndroidPage() {
 }
 
 // ---------------------------------------------------------------------------
+function UpdateSafety(){
+ return <p role="note">Sync all pending bills first. Use only an owner-approved release with a verified signature. If Android warns or refuses the update, stop and keep the installed app and data. · ಮೊದಲು ಬಿಲ್ ಸಿಂಕ್ ಮಾಡಿ. ಆ್ಯಪ್ ಅಳಿಸಬೇಡಿ.</p>;
+}
 function GetTheApp() {
   return (
     <>
       <header className="hub-top"><div><h1>📱 Android app</h1><div className="hub-m">Mahadev Desk on your phone: home-screen widgets, one-tap printing to the label and receipt printers, reminders and alerts.</div></div></header>
       <section className="hub-card and-hero">
+        <UpdateSafety/>
         <a className="and-dl" href={APK_URL}>⬇️ Download the app (APK)</a>
         <div className="hub-m small">About 5 MB · Android 7 or newer · free, not on the Play Store yet</div>
         <details className="and-pre"><summary>Newest test version</summary><a href={APK_PREVIEW_URL}>Download the test build</a> — only if asked to try something new.</details>
@@ -62,10 +66,10 @@ function GetTheApp() {
         <ol className="and-steps">
           <li>Open this page <b>on the phone</b> in Chrome and tap <b>Download</b>.</li>
           <li>Open the downloaded file. If Android says <i>“For your security, your phone is not allowed to install unknown apps”</i>, tap <b>Settings</b> → turn on <b>Allow from this source</b> → back.</li>
-          <li>Tap <b>Install</b>. If Play Protect warns, tap <b>More details → Install anyway</b> (it does not know our own app).</li>
+          <li>Tap <b>Install</b>. If Play Protect warns, stop and verify the release with the owner.</li>
           <li>Open <b>Mahadev Desk</b>, sign in once, then open <b>☰ → Android app</b> (or this page) to turn on widgets, reminders and printers.</li>
         </ol>
-        <p className="hub-m small">Updates to screens and features arrive by themselves (the app shows the live site). Only when this page says a new app version is out, download and install it again over the old one — sign-in and settings stay.</p>
+        <p className="hub-m small">Updates to screens and features arrive by themselves (the app shows the live site). Native updates require a compatible signing key.</p>
       </section>
       <section className="hub-card">
         <h3>What the app adds</h3>
@@ -251,6 +255,7 @@ function PhoneSettings() {
         <div><h1>📱 This phone</h1><div className="hub-m">Mahadev Desk app {info ? `v${info.version} (${info.build}) · ${info.model} · Android SDK ${info.sdk}` : ""}</div></div>
         <nav className="hub-links"><a className="hub-btn" href={APK_URL}>⬇️ Get the newest app</a></nav>
       </header>
+      <UpdateSafety/>
       {info&&needsUpdate(info.build,approved)&&<p role="status">⬇ Update available · ಆ್ಯಪ್ ನವೀಕರಿಸಿ · {approved}. Sync bills first. Keep app data.</p>}
       {msg && <div className={`and-msg${msg.ok ? " ok" : ""}`} role="status">{msg.t}</div>}
 
