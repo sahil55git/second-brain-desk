@@ -232,3 +232,13 @@ it.runIf(db)("requires a reason for sign-in controls and keeps revoked sessions 
   expect((await act("allow")).status).toBe(409);
   expect(await prisma.auditLog.count({where:{entity:"SystemControl",entityId:"staff:"+id}})).toBe(2);
 });
+
+it.runIf(db)("counts bills with several returns once per business day", async () => {
+  const { GET } = await import("@/app/api/reports/system/route");
+  const date = "2025-03-06";
+  await prisma.registerEntry.createMany({ data: [701,701,701,702].map(returnOf => ({
+    date, amountInr: 5, kind: "SALE_RETURN" as const, details: {returnOf}
+  })) });
+  const report = await GET(new NextRequest("http://localhost/api/reports/system?date="+date));
+  expect((await report.json()).checks).toMatchObject({ returns:4, repeatReturns:1 });
+});

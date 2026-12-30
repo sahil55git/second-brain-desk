@@ -13,7 +13,8 @@ main section.hero {
 .hero h2 {
   margin-top: 5px;
 }
-.hero p {
+main section.hero p {
+  color: #e9f7f3;
   margin-bottom: 15px;
 }
 .check {
@@ -40,4 +41,9 @@ main:has(.tabs) input[type="checkbox"] {
 }
 main:has(.tabs) section button {
   margin: 6px 0;
+}
+main:has(.tabs) input {
+  color-scheme: light;
+  background-color: #fff !important;
+  color: #114644 !important;
 }

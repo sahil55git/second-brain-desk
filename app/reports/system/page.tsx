@@ -209,6 +209,7 @@ export default function System() {
                 ["Stock adjustments to review", c.badStock],
                 ["Credit balance discrepancies", c.badCredit],
                 ["Register approvals pending", c.pending],
+                ["Bills with multiple return entries", c.repeatReturns],
               ] as const
             ).map(([label, count]) => (
               <div key={label} className={s.check}>
@@ -240,7 +241,13 @@ export default function System() {
                 correct them.
               </p>
             </details>
-            <a href="/reports/operations">↗ Cash, stock and backup checks</a>
+            {c.repeatReturns > 0 && (
+              <p>Check partial returns against the original bills. Multiple entries can be legitimate.</p>
+            )}
+            <div className={styles.row}>
+              <a href="/reports/team">↗ Staff activity</a>
+              <a href="/reports/operations">↗ Cash, stock and backup checks</a>
+            </div>
           </section>
           <section>
             <h2>Performance</h2>

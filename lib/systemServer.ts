@@ -16,6 +16,7 @@ export async function snapshot(tx: Prisma.TransactionClient, date: string) {
         badSales: number;
         badBuy: number;
         returns: number;
+        repeatReturns: number;
         adjustments: number;
         badStock: number;
         pending: number;
@@ -35,6 +36,10 @@ export async function snapshot(tx: Prisma.TransactionClient, date: string) {
  (SELECT count(*)::int FROM sales WHERE bad) "badSales",(SELECT count(*)::int FROM purchases WHERE bad) "badBuy",
  (SELECT count(*)::int FROM stock) adjustments,(SELECT count(*)::int FROM stock WHERE bad) "badStock",
  (SELECT count(*)::int FROM "RegisterEntry" WHERE date=${date} AND kind='SALE_RETURN') AS returns,
+ (SELECT count(*)::int FROM (
+   SELECT details->>'returnOf' FROM "RegisterEntry" WHERE date=${date} AND kind='SALE_RETURN'
+    AND details->>'returnOf' IS NOT NULL GROUP BY details->>'returnOf' HAVING count(*)>1
+ ) repeated) AS "repeatReturns",
  (SELECT count(*)::int FROM "RegisterEntry" WHERE date=${date} AND details->>'approval'='pending') AS pending,
  (SELECT count(*)::int FROM desk_credit(${date}) c LEFT JOIN "DeskRollup" r ON r.date=${date}
  WHERE c.paise<>coalesce(r.credit,0) OR c.waiting<>coalesce(r.pending,0)) "badCredit",
@@ -79,7 +84,7 @@ export async function systemReport(date: string, page: number) {
       }),
       prisma.deskLogin.findMany({
         where: { revoked: null },
-        orderBy: [{ approved: "asc" }, { started: "desc" }],
+        orderBy: [{ approved: "asc" }, { started: "desc" }, { id: "desc" }],
         take: 51,
         skip: page * 50,
       }),
