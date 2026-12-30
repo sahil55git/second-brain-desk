@@ -1,3 +1,4 @@
+import {prisma} from "@/lib/db";
 // Used only by middleware.ts (which cannot reach the database itself): returns one
 // user's access. Guarded by a secret header derived from NEXTAUTH_SECRET.
 import { NextRequest, NextResponse } from "next/server";
@@ -12,5 +13,8 @@ export async function GET(req: NextRequest) {
   const u = req.nextUrl.searchParams.get("u") || "";
   const a = u ? await accessFor(u) : null;
   if (!a) return NextResponse.json({ data: null }); // database down
-  return NextResponse.json({ data: { active: a.active, isOwner: a.isOwner, perms: a.perms } });
+  const id=req.headers.get("x-desk-login");
+  const registered=id?await prisma.deskLogin.findFirst({where:{id,username:u,revoked:null,approved:true},select:{id:true}}):null;
+  const allowed=id?!!registered:!(await prisma.appSetting.findUnique({where:{key:"staff-enrol"}}))?.data;
+  return NextResponse.json({ data: { active: a.active&&allowed, isOwner: a.isOwner, perms: a.perms } });
 }

@@ -13,6 +13,7 @@ vi.mock("@/lib/registerServer", async (orig) => {
 });
 vi.mock("@/lib/db", () => {
   const api = {
+    deskLogin:{create:async()=>({id:"test-login"})},appSetting:{findUnique:async()=>null},
     registerEntry: {
       findUnique: async ({ where }: Row) => structuredClone(db.entries.find((e) => e.id === where.id) ?? null),
       update: async ({ where, data }: Row) => Object.assign(db.entries.find((e) => e.id === where.id)!, data),

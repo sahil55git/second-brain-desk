@@ -1,3 +1,4 @@
+import {replayGuard} from "./deskPosting";
 // Server-only helpers for the barrel receiving API routes.
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -45,12 +46,14 @@ export async function createReceipt(input: {
   tankTarget?: string | null;
   notes?: string | null;
   barrelCount: number;
-}) {
+},clientId?:unknown) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const dayCount = (await prisma.oilReceipt.count({ where: { date: input.date } })) + 1 + attempt;
     const lotNo = lotNoFor(input.date, dayCount);
     try {
       return await prisma.$transaction(async (tx) => {
+        const guard=await replayGuard(tx,clientId,"barrel.lot");
+        if(guard.duplicate)return null;
         const r = await tx.oilReceipt.create({
           data: {
             lotNo,
@@ -80,6 +83,7 @@ export async function createReceipt(input: {
           declaredBarrels: input.declaredBarrels ?? null,
           barrels: input.barrelCount,
         });
+        await guard.commit();
         return r;
       });
     } catch (e) {

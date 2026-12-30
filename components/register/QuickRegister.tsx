@@ -5,6 +5,7 @@
 // routes, so every entry lands in the same Postgres database as the rest of
 // Second Brain Desk.
 
+import {currentOperator,operatorHeaders} from "@/lib/operatorQueue";
 import { trackOf, upiLine } from "@/lib/counterTrack";
 import EditEntry from "@/components/register/EditEntry";
 import { verdict } from "@/lib/outbox";
@@ -140,6 +141,7 @@ let flushing = false;
 
 /** Send what is waiting; returns how many went. */
 export async function flushQueue(): Promise<number> {
+  const login=currentOperator();if(!login)return 0;
   if (flushing || typeof navigator !== "undefined" && !navigator.onLine) return 0;
   flushing = true;
   let sent = 0;
@@ -150,7 +152,7 @@ export async function flushQueue(): Promise<number> {
       const it = q[0];
       let res: Response;
       try {
-        res = await fetch(it.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: it.body });
+        res = await fetch(it.url, { method: "POST", redirect:"error",headers: {...operatorHeaders(), "Content-Type": "application/json" }, body: it.body });
       } catch {
         break; // still offline
       }
@@ -159,7 +161,9 @@ export async function flushQueue(): Promise<number> {
       // (it used to be dropped, losing the entry).
       const v = verdict(res.status);
       if (v === "wait") break;
-      setQueue(offlineQueue().slice(1));
+      if(v==="sent"&&!(await res.clone().json().catch(()=>null))?.data?.id)break;
+      if(login!==currentOperator())break;
+      setQueue(offlineQueue().filter(x=>x.body!==it.body));
       if (v === "sent") sent++;
       else window.dispatchEvent(new CustomEvent("qr-queue-fail", { detail: (await res.json().catch(() => ({}))).error || `HTTP ${res.status}` }));
     }
@@ -374,7 +378,7 @@ export default function QuickRegister({ pos: startPos = false }: { pos?: boolean
     upd();
     const onQ = (e: Event) => {
       const n = (e as CustomEvent<number>).detail;
-      setWaiting(n);
+      setWaiting(n ?? offlineQueue().length);
     };
     const onFail = (e: Event) => toast(`An entry kept offline was refused: ${(e as CustomEvent<string>).detail}`);
     const goOnline = () => void flushQueue().then((n) => { if (n) { toast(`${n} entr${n === 1 ? "y" : "ies"} sent ✓`); load(); } });

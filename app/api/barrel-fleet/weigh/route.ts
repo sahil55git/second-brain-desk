@@ -11,7 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
-import { claimOp, releaseOp } from "@/lib/clientOp";
+import {replayGuard} from "@/lib/deskPosting";
 import { TABLE_HINT, missingTable } from "@/lib/attachmentServer";
 import { checkWeighedAt, tickFresh, validKg } from "@/lib/barrels";
 import { checkFleetWeigh, emptyOutcome, findFleetCode, grossOutcome, type FleetPhase } from "@/lib/barrelFleet";
@@ -40,12 +40,10 @@ export async function POST(req: NextRequest) {
   if (phase === "GROSS" && !product) return NextResponse.json({ error: "Choose which oil is in the barrel." }, { status: 400 });
 
   // a typed weight kept offline and sent again must not be saved as a second weighing
-  const replay = await claimOp(body.clientId, "barrel.weigh");
-  if (replay === "unavailable") return NextResponse.json({ error: "Cannot check for duplicates. Retry with the same device." }, { status: 503 });
-  if (replay === "duplicate") return NextResponse.json({ data: null, duplicate: true, message: "Already saved." }, { status: 200 });
-
-  const result = await safeDbCall(async () => {
-    const barrel = await prisma.fleetBarrel.findUnique({ where: { code: parsed.code } });
+  const result = await safeDbCall(()=>prisma.$transaction(async tx=>{
+    const replay=await replayGuard(tx,body.clientId,"barrel.weigh");
+    if(replay.duplicate)return {duplicate:true} as const;
+    const barrel = await tx.fleetBarrel.findUnique({ where: { code: parsed.code } });
     if (!barrel) return fail(`${parsed.code} is not registered. Ask the owner to register it.`, 404);
 
     let kg: number;
@@ -54,7 +52,7 @@ export async function POST(req: NextRequest) {
     let tickId: string | null = null;
     if (source === "SCALE") {
       tickId = typeof body.tickId === "string" ? body.tickId : null;
-      const tick = tickId ? await prisma.scaleTick.findUnique({ where: { id: tickId } }) : null;
+      const tick = tickId ? await tx.scaleTick.findUnique({ where: { id: tickId } }) : null;
       if (!tick) return fail("No scale reading to use. Put the barrel on the scale, wait for the steady light, then capture.", 400);
       if (tick.usedAt) return fail("That scale reading was already used for another barrel. Wait for the next steady reading.", 409);
       if (!tickFresh(tick.settledAt.getTime(), Date.now())) return fail("That scale reading is too old. Capture again.", 409);
@@ -79,7 +77,7 @@ export async function POST(req: NextRequest) {
       return fail("The empty weighing cannot be dated before the full weighing.", 400);
 
     if (tickId) {
-      const claimed = await prisma.scaleTick.updateMany({
+      const claimed = await tx.scaleTick.updateMany({
         where: { id: tickId, usedAt: null },
         data: { usedAt: new Date(), usedBarrelCode: barrel.code, usedPhase: phase },
       });
@@ -109,17 +107,17 @@ export async function POST(req: NextRequest) {
         detail: { setsTare: out.setsTare, previousTareKg: out.setsTare ? barrel.tareKg : null, driftKg: out.driftKg, pouredKg: out.pouredKg },
       };
     }
-    const saved = await prisma.$transaction(async (tx) => {
-      const b = await tx.fleetBarrel.update({ where: { id: barrel.id }, data });
+    const saved = await (async () => {
+      const b = await tx.fleetBarrel.update({ where: { id: barrel.id, updatedAt:barrel.updatedAt }, data });
       const event = await logFleetEvent(tx, barrel, phase, by, ev);
       return { b, event };
-    });
+    })();
+    await replay.commit();
     return { b: saved.b, eventId: saved.event.id, kg, netKg, setsTare: phase === "EMPTY" && !!(ev?.detail as { setsTare?: boolean }).setsTare } as const;
-  });
-
-  if (!result.ok || "error" in result.data) await releaseOp(body.clientId);
+  }));
   if (!result.ok) return NextResponse.json({ error: missingTable(result.error) ? TABLE_HINT : result.error }, { status: 503 });
   const d = result.data;
+  if("duplicate" in d)return NextResponse.json({data:null,duplicate:true});
   if ("error" in d) return NextResponse.json({ error: d.error }, { status: d.status });
   return NextResponse.json({ data: shapeFleetBarrel(d.b), eventId: d.eventId, kg: d.kg, net: d.netKg, setsTare: d.setsTare });
 }

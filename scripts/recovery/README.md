@@ -19,8 +19,9 @@ DESK_BACKUP_DIR=/absolute/private/backup/path
 
 ```sh
 install -Dm700 desk-backup.sh ~/.local/lib/mahadev/desk-backup.sh
+install -m700 failure.sh ~/.local/lib/mahadev/
 mkdir -p ~/.config/systemd/user
-install -m600 mahadev-backup.service mahadev-backup.timer ~/.config/systemd/user/
+install -m600 mahadev-failure@.service mahadev-backup.service mahadev-backup.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user start mahadev-backup.service
 journalctl --user -u mahadev-backup.service -n 20
@@ -77,3 +78,9 @@ In Reports → Owner operations → Devices, offline work & backups, open the tw
 ## Release and rollback
 
 CI compares the disposable PostgreSQL schema to the Prisma model and rehearses dump, encryption, verification and restore on sample records. Before any production migration, inventory drift on a restored copy, record the deployed revision and validate rollback there. Production retains its existing additive-only schema policy. For this release roll back application code to the preceding verified deployment if needed. Preserve local offline queues and reconcile acknowledgements before resuming writes.
+
+### Failure alerts
+
+Install the alert script and template above even for an existing backup host. Reinstall both service units and reload systemd. Test with `systemctl --user start mahadev-failure@mahadev-check.service` before enabling any external handler. A failure leaves a last-failure timestamp in ~/.local/state/mahadev (or XDG_STATE_HOME), writes to the journal and requests a desktop alert where available. Compare that timestamp with the next successful receipt. The timestamp remains for review.
+
+For remote alerts the owner can provide a private executable ~/.config/mahadev/on-failure taking the job name and UTC timestamp. The alert service does not load database credentials. No remote recipient is configured. Monitor host availability independently since a powered-off machine cannot report failures.

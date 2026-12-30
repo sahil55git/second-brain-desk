@@ -178,3 +178,67 @@ it.runIf(db)("does not replay an older manufacturing edit after a later correcti
  expect((await prisma.mfgBatch.findUniqueOrThrow({where:{id:batch.id}})).step2Kg).toBe(18);
  expect(await prisma.auditLog.count({where:{entityId:batch.id,action:"EDIT"}})).toBe(2);
 });
+
+it.runIf(db)("retries each document exactly once, rejects changed payloads and audits creation",async()=>{
+ const {POST:expense}=await import("@/app/api/expenses/route");
+ const party=await prisma.party.create({data:{name:"Replay supplier"}});
+ const day="2025-03-02";
+ for(const [index,post] of Array.from([expense,invoice,purchase].entries())){
+ const body={clientId:"cfinance34"+index,partyId:party.id,category:"Test",amountInr:20,date:day,billNo:"Replay01",lineItems:[{qty:1,name:"Oil",rateInr:25}]};
+ const res=await Promise.all([post(req(body)),post(req(body))]);
+ const data=await Promise.all(res.map(r=>r.json()));
+ expect(data[0].data?.id).toBeTruthy();
+ expect(data[0].data.id).toBe(data[1].data.id);
+ expect(await prisma.auditLog.count({where:{entityId:data[0].data.id,action:"CREATE"}})).toBe(1);
+ expect((await post(req({...body,notes:"new"}))).status).toBe(409);
+ }
+});
+it.runIf(db)("locks both sides of an approved day, updates rollups and requires an audited reopen",async()=>{
+ const {GET,POST}=await import("@/app/api/reports/system/route");
+ const closing=await import("@/app/api/reports/closing/route");
+ const day="2025-03-04";
+ const read=()=>GET(new NextRequest("http://localhost/api/reports/system?date="+day)).then(r=>r.json());
+ const request=(body:object)=>new NextRequest("http://localhost/api/reports/closing?date="+day,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ await prisma.dailyClosing.create({data:{date:day,session:"NIGHT"}});
+ const entry=await prisma.registerEntry.create({data:{date:day,amountInr:1.15,kind:"SALE",paymentMode:"CREDIT"}});
+ expect((await prisma.deskRollup.findUniqueOrThrow({where:{date:day}})).credit).toBe(BigInt(115));
+ const initial=await read();
+ expect(initial.checks.badCredit).toBe(0);
+ const act=(action:string,version:string,reason="Test review")=>POST(request({date:day,action,version,reason}));
+ expect((await act("seal",initial.version)).status).toBe(409);
+ const review=await (await closing.GET(request({}))).json();
+ expect((await closing.POST(request({...review,verified:"0",note:"Test"}))).ok).toBe(true);
+ expect((await act("seal",initial.version)).status).toBe(409);
+ expect((await act("seal",(await read()).version)).ok).toBe(true);
+ await expect(prisma.registerEntry.update({where:{id:entry.id},data:{date:"2025-03-05"}})).rejects.toThrow("DAY_SEALED");
+ await expect(prisma.expense.create({data:{date:day,amountInr:50,category:"sealed"}})).rejects.toThrow("DAY_SEALED");
+ const locked=await read();
+ expect((await act("open",locked.version,"")).status).toBe(400);
+ expect((await act("open",locked.version)).status).toBe(200);
+ expect(await prisma.auditLog.count({where:{entity:"SystemControl",entityId:"sealed:"+day}})).toBe(2);
+ await prisma.registerEntry.delete({where:{id:entry.id}});
+ expect((await prisma.deskRollup.findUniqueOrThrow({where:{date:day}})).credit).toBe(BigInt(0));
+});
+
+it.runIf(db)("requires a reason for sign-in controls and keeps revoked sessions closed", async () => {
+  const { POST } = await import("@/app/api/reports/system/route");
+  const { id } = await prisma.deskLogin.create({ data: { username: "testcash", device: "Sample", approved: false } });
+  const act = (action: string, reason = "Sample review") => POST(new NextRequest("http://localhost/api/reports/system", {
+    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ action, id, reason })
+  }));
+  expect((await act("allow", "")).status).toBe(400);
+  expect((await act("allow")).status).toBe(200);
+  expect((await act("revoke")).status).toBe(200);
+  expect((await act("allow")).status).toBe(409);
+  expect(await prisma.auditLog.count({where:{entity:"SystemControl",entityId:"staff:"+id}})).toBe(2);
+});
+
+it.runIf(db)("counts bills with several returns once per business day", async () => {
+  const { GET } = await import("@/app/api/reports/system/route");
+  const date = "2025-03-06";
+  await prisma.registerEntry.createMany({ data: [701,701,701,702].map(returnOf => ({
+    date, amountInr: 5, kind: "SALE_RETURN" as const, details: {returnOf}
+  })) });
+  const report = await GET(new NextRequest("http://localhost/api/reports/system?date="+date));
+  expect((await report.json()).checks).toMatchObject({ returns:4, repeatReturns:1 });
+});

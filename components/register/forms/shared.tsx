@@ -3,6 +3,7 @@
 // Helpers, small widgets and types shared by the register entry forms and
 // QuickRegister.tsx. Moved verbatim out of QuickRegister.tsx.
 
+import {currentOperator,operatorHeaders,personalKey} from "@/lib/operatorQueue";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { type CakeOwnership, type CanKey } from "@/lib/calculations";
 import { PAY_CHANNELS, businessDate, channelToMode, type CashEvent, type LangMode, type Mode, type PayChannel, type RegisterConfigData, type RegisterEntryLike, type RegisterKind } from "@/lib/register";
@@ -119,23 +120,30 @@ export const QUEUE_KEY = "qr-offline-queue-v1";
 export interface Queued { url: string; body: string; at: number }
 
 export function offlineQueue(): Queued[] {
-  try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]"); } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(personalKey(QUEUE_KEY)) || "[]"); } catch { return []; }
 }
 
 export function setQueue(q: Queued[]) {
-  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch {}
+  const key=personalKey(QUEUE_KEY);
+  const value=JSON.stringify(q);
+  if(!currentOperator()||!Array.isArray(JSON.parse(localStorage.getItem(key)||"[]")))throw Error("Offline records unavailable. Check login and keep device data.");
+  localStorage.setItem(key,value);
+  if(localStorage.getItem(key)!==value)throw Error("Device storage failed. Check the register before retrying.");
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("qr-queue", { detail: q.length }));
 }
 
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const login=currentOperator();
   const isNew = url === "/api/register" && init?.method === "POST" && typeof init.body === "string";
   let body = init?.body;
   if (isNew) {
+    if(!login)throw Error("Sign in before posting.");
     const b = JSON.parse(init!.body as string);
     if (!b.clientId) b.clientId = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     body = JSON.stringify(b);
     if (typeof navigator !== "undefined" && !navigator.onLine) {
+      if(login!==currentOperator())throw Error("Login changed. Review the register before retrying.");
       setQueue([...offlineQueue(), { url, body: body as string, at: Date.now() }]);
       return { data: { queued: true } } as T;
     }
@@ -145,16 +153,22 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
     res = await fetch(url, {
       ...init,
       body,
-      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+      redirect:"error",headers: { ...operatorHeaders(),"Content-Type": "application/json", ...(init?.headers || {}) },
     });
   } catch (e) {
     if (isNew) {
+      if(login!==currentOperator())throw Error("Login changed. Review the register before retrying.");
       setQueue([...offlineQueue(), { url, body: body as string, at: Date.now() }]);
       return { data: { queued: true } } as T;
     }
     throw e;
   }
   const json = await res.json().catch(() => ({}));
+  if(isNew && (res.status>=500||res.status===401||res.status===423||res.status===429||(res.ok&&!json.data?.id))){
+    if(login!==currentOperator())throw Error("Login changed. Review register before retrying.");
+    setQueue([...offlineQueue(),{url,body:body as string,at:Date.now()}]);
+    return {data:{queued:true}} as T;
+  }
   if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
   return json as T;
 }

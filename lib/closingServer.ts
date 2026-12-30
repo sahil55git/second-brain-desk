@@ -11,7 +11,10 @@ export async function loadClosing(tx: Prisma.TransactionClient, date: string) {
     where: { date },
     orderBy: { id: "asc" },
   });
-  const prior = await tx.registerEntry.findMany({
+  // Until the versioned trigger is installed, preserve the source-ledger calculation.
+  const installed=await tx.deskUpgrade.findUnique({where:{version:"001_integrity"}});
+  const totals=installed?await tx.deskRollup.aggregate({where:{date:{lt:date}},_sum:{credit:true,pending:true}}):null;
+  const prior = totals?[]:await tx.registerEntry.findMany({
     select: {
       kind: true,
       paymentMode: true,
@@ -55,7 +58,7 @@ export async function loadClosing(tx: Prisma.TransactionClient, date: string) {
     expenses,
     output,
     seed: Number(intake.reduce((n, r) => n + r.seedKg, 0).toFixed(3)),
-    openingCredit: postedCredit(prior),
+    openingCredit: totals?Number(totals._sum.credit??0):postedCredit(prior),
     rows: entries.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
   });
   const version = createHash("sha256")
@@ -77,7 +80,7 @@ export async function loadClosing(tx: Prisma.TransactionClient, date: string) {
     note: string;
   } | null;
   return {
-    earlierPending: prior.filter(
+    earlierPending: totals?(totals._sum.pending??0):prior.filter(
       (r) => r.kind === "SALE" && trackOf(r.details).payPending,
     ).length,
     bills: paymentWatch(

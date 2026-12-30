@@ -1,4 +1,5 @@
 [Unit]
+OnFailure=mahadev-failure@%p.service
 Description=Mahadev encrypted PostgreSQL backup
 
 [Service]

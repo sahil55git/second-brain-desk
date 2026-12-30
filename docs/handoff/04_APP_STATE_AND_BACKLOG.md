@@ -1,6 +1,15 @@
-# 04 — App state and backlog, 19 December 2026
+# 04 — App state and backlog, 30 December 2026
 
 The older route map and PR history below are a November snapshot. Check main for later changes.
+
+## Engineering 34.1–34.10
+
+- Open Reports → Owner operations → System checks. Review one IST date, compare invoice and purchase totals, stock adjustments and the daily credit rollup. Review returns and staff activity with the team report. The checks run when requested. Load samples and errors reflect reporting devices only.
+- Sync every counter first. Resolve pending approvals and discrepancies, approve the night close, then lock the day separately. No day is locked automatically. Dated rows protected by the database are listed in prisma/upgrades/001_integrity.sql. To correct records, reopen with a reason, sync waiting devices, verify, approve again and lock. An offline counter cannot see a new lock until reconnecting.
+- Access controls apply to staff. Approval applies to new sign-ins, with older untracked sessions denied when enabled. Review existing tracked sessions individually. Device labels are self-reported. Idle logout is a browser control. Both options default off. Writes check current access, reads can take 15 seconds to reflect changes. Keep a working owner login.
+- Before updating, sync existing queues. Review old unassigned queues on the original device in System checks. Verify entries against the register before re-entering any missing ones. Never clear local storage while items are waiting. Same-tab document retries use a stable request reference until confirmed. Review the register before retrying from another tab or device.
+- Production builds apply additive schema sync and then numbered SQL. For a disposable database run node scripts/upgrade.js after schema sync. CI repeats it and exercises real PostgreSQL transactions and restore. For rollback pause writes and preserve device queues, reopen any locked days needing edits with a recorded reason, then promote the previous working deployment. Keep additive tables, triggers and receipts. Older builds lack staff session controls and queue isolation. Restrict access during rollback and reconcile retries before resuming. Never reset production or restore over live data. Follow scripts/recovery/README.md for isolated drills and host alerts.
+- Check scale reconnect, manual stable reading, printer interruption and any Android WebView changes on the real devices before relying on them. A failed print requires physical confirmation before reprinting.
 
 ## December release notes
 - Phases 30–34 · Today shortcuts and 14-night review, exact-paise statement suggestions, device diagnostics, verified offline writes and encrypted restore rehearsal. Check opening differences before stock adjustments. Run the real backup host and hardware checklist separately. See scripts/recovery/README.md.

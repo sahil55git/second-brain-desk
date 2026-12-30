@@ -12,6 +12,7 @@ import { MahadevScale, type NativeScaleDevice } from "@/lib/native";
 const K_CONFIG = "btScaleConfig";
 const K_WANTED = "btScaleWanted";
 const K_RECORD = "btScaleAutoRecord";
+import { acknowledged, scaleBlock } from "@/lib/scaleReceipt";
 const K_QUEUE = "btScaleQueue";
 const K_TARE = "btScaleTare";
 const K_BEEP = "btScaleBeep";
@@ -195,19 +196,20 @@ export function useBtScale(): BtScaleApi {
         let drop = false;
         try {
           const res = await fetch("/api/scale-ticks/record", {
-            method: "POST",
+            method: "POST", redirect:"error", signal:AbortSignal.timeout(15000),
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ source: item.source, nonce: item.nonce, weightKg: item.weightKg, ageSec: Math.max(0, Math.round((Date.now() - item.at) / 1000)) }),
           });
-          // saved, already saved, or refused as a bad weight: either way it leaves the queue
-          drop = res.ok || res.status === 400;
-          if (res.ok) setLastSaved({ weightKg: item.weightKg, at: item.at });
+          drop = res.ok && acknowledged(await res.json());
+          if (res.status === 400) setSaveBlock("Reading refused. Review queue / ತೂಕ ಪರಿಶೀಲಿಸಿ");
+          if (drop) setLastSaved({ weightKg: item.weightKg, at: item.at });
         } catch {
           drop = false; // no internet: keep it and try later
         }
         if (!drop) break;
         const now = read<Queued[]>(K_QUEUE, []).filter((x) => x.nonce !== item.nonce);
         write(K_QUEUE, now);
+        if (read<Queued[] | null>(K_QUEUE,null)?.length !== now.length) break;
         setQueued(now.length);
       }
     } finally {
@@ -225,15 +227,26 @@ export function useBtScale(): BtScaleApi {
     };
   }, [flush]);
 
+  const lastSample = useRef("");
   const enqueue = useCallback(
     (src: string, weightKg: number) => {
       const q = read<Queued[]>(K_QUEUE, []);
-      q.push({ nonce: newNonce(), source: src, weightKg, at: Date.now() });
-      const kept = q.slice(-QUEUE_MAX);
-      write(K_QUEUE, kept);
-      setQueued(kept.length);
+      const sample = JSON.stringify([src, weightKg, latest.current?.at]);
+      const block = scaleBlock(lastSample.current, sample, q.length, QUEUE_MAX);
+      if (block) { setSaveBlock(block); return false; }
+      const nonce = newNonce();
+      q.push({ nonce, source: src, weightKg, at: Date.now() });
+      write(K_QUEUE, q);
+      if (!read<Queued[]>(K_QUEUE, []).some(x => x.nonce === nonce)) {
+        setSaveBlock("Storage failed / ಉಳಿಸಲಾಗಲಿಲ್ಲ");
+        return false;
+      }
+      lastSample.current = sample;
+      setSaveBlock(null);
+      setQueued(q.length);
       if (beepRef.current) playBeep();
       void flush();
+      return true;
     },
     [flush]
   );
@@ -352,12 +365,12 @@ export function useBtScale(): BtScaleApi {
     const why = !g.source ? "No scale chosen."
       : !g.checked ? "Tick 'compared and correct' first."
       : state.status !== "live" || !cur || Date.now() - cur.at > 3000 ? "No live weight from the scale."
+      : !cur.steady ? "Wait for steady weight / ತೂಕ ಸ್ಥಿರವಾಗಲಿ"
       : cur.weightKg <= 0 ? "Nothing on the scale."
       : null;
     setSaveBlock(why);
     if (why || !cur) return false;
-    enqueue(g.source, cur.weightKg);
-    return true;
+    return enqueue(g.source, cur.weightKg);
   }, [state.status, enqueue]);
 
   return useMemo(

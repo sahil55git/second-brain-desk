@@ -3,6 +3,7 @@
 // Purchase bills (erp-architecture-plan.md, Phase 2). Records supplier bills
 // with GST for input-credit tracking. Same line-item builder as Sales, minus
 // invoice numbering (the supplier's bill number is entered directly).
+import {postWithRetry} from "@/lib/operatorQueue";
 import PrintButton from "@/components/print/PrintButton";
 import { businessDate } from "@/lib/register";
 import { useEffect, useMemo, useState } from "react";
@@ -196,7 +197,7 @@ export default function PurchaseDesk({
     if (cleanLines.length === 0) return setError("Add at least one line with a name and quantity.");
     setSaving(true);
     try {
-      const res = await fetch("/api/purchases", {
+      const res = await postWithRetry("/api/purchases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

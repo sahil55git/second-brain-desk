@@ -12,7 +12,7 @@ function LoginForm() {
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(params.get("off")?"Session closed or waiting for owner approval. After approval, reopen the app. · ಮಾಲೀಕರ ಅನುಮತಿ ಪರಿಶೀಲಿಸಿ.":null);
   const [submitting, setSubmitting] = useState(false);
 
   // No users yet (fresh install) → send straight to the bootstrap page
@@ -32,6 +32,7 @@ function LoginForm() {
     setSubmitting(true);
     try {
       const res = await signIn("credentials", {
+        device:(navigator.platform||"Device")+" · "+window.screen.width+"×"+window.screen.height,
         username,
         password,
         redirect: false,

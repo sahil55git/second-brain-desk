@@ -1,3 +1,4 @@
+import {personalKey,currentOperator,operatorHeaders} from "./operatorQueue";
 import {recordEvent} from "./deviceLog";
 // Saving without internet, for the Job-work desk, Manufacturing and barrel weighing (typed
 // weights). An entry that cannot reach the server is kept on this phone / computer and sent
@@ -65,7 +66,7 @@ export function enqueue(q: OutItem[], item: OutItem): { queue: OutItem[]; full: 
 
 // ---------------------------------------------------------------- browser side
 function loadList<T>(key:string):T[]{
- const rows=JSON.parse(window.localStorage.getItem(key)??"[]");
+ const rows=JSON.parse(window.localStorage.getItem(personalKey(key))??"[]");
  if(!Array.isArray(rows)||rows.some(row=>!row||typeof row.id!=="string")) throw Error("Invalid offline records");
  return rows;
 }
@@ -77,8 +78,8 @@ function write(key:string,rows:unknown[]){
  try{
   loadList(key);
   const value=JSON.stringify(rows);
-  window.localStorage.setItem(key,value);
-  if(window.localStorage.getItem(key)!==value)throw Error("Verification failed");
+  window.localStorage.setItem(personalKey(key),value);
+  if(window.localStorage.getItem(personalKey(key))!==value)throw Error("Verification failed");
   window.dispatchEvent(new CustomEvent(OUT_EVENT));
   return true;
  } catch{recordEvent("Device storage failure");return false}
@@ -87,7 +88,7 @@ async function send(url:string,method:string,body:string){
  const controller=new AbortController();
  const timer=setTimeout(()=>controller.abort(),15000);
  try{
-  const res=await fetch(url,{method,body,headers:{"Content-Type":"application/json"},signal:controller.signal,cache:"no-store",redirect:"error"});
+  const res=await fetch(url,{method,body,headers:{...operatorHeaders(),"Content-Type":"application/json"},signal:controller.signal,cache:"no-store",redirect:"error"});
   const reply=await res.json().catch(()=>null);
   if(res.ok && !(reply?.data || reply?.duplicate===true))throw Error("Unconfirmed response");
   return {status:res.status,reply};
@@ -104,9 +105,12 @@ export type SendResult<T> = { queued: false; data: T } | { queued: true };
  * when the server refuses the entry, exactly like a normal save.
  */
 export async function outboxSend<T = unknown>(o: { desk: OutDesk; label: string; url: string; method?: OutItem["method"]; json: Record<string, unknown> }): Promise<SendResult<T>> {
+  const operator=currentOperator();
+  if(!operator)throw Error("Sign in before entering records.");
   const method = o.method || "POST";
   const { id, body } = withClientId(o.json);
   const keep = (): SendResult<T> => {
+    if(operator!==currentOperator())throw Error("Login changed. Check saved entries before retrying.");
     const r = enqueue(outbox(), { id, desk: o.desk, label: o.label, url: o.url, method, body, at: Date.now() });
     if (r.full) throw new Error(`${OUT_MAX} entries are already waiting for the internet. Connect before entering more.`);
     if (!write(OUT_KEY,r.queue)) throw Error("Device storage failed. Check saved records before retrying. Keep app data.");
@@ -116,7 +120,7 @@ export async function outboxSend<T = unknown>(o: { desk: OutDesk; label: string;
   // earlier entries first, so things arrive in the order they were made
   if (outbox().length) {
     await flushOutbox();
-    if (outbox().length) return keep();
+    if (operator!==currentOperator()||outbox().length) return keep();
   }
   if (typeof navigator !== "undefined" && !navigator.onLine) return keep();
   let response;
@@ -129,7 +133,8 @@ export async function outboxSend<T = unknown>(o: { desk: OutDesk; label: string;
 let flushing = false;
 /** Sends what is waiting, oldest first. Stops at the first entry that cannot go yet. Returns how many were saved. */
 export async function flushOutbox(): Promise<number> {
-  if (flushing || typeof window === "undefined" || (typeof navigator !== "undefined" && !navigator.onLine)) return 0;
+  const login=currentOperator();
+  if (!login || flushing || typeof window === "undefined" || (typeof navigator !== "undefined" && !navigator.onLine)) return 0;
   flushing = true;
   let sent = 0;
   try {
@@ -146,6 +151,7 @@ export async function flushOutbox(): Promise<number> {
       } catch {
         status = "network";
       }
+      if(login!==currentOperator())break;
       const v = verdict(status);
       if (v === "wait") break;
       if(v==="refused")recordEvent("Entry refused");

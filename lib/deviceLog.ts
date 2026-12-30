@@ -1,5 +1,5 @@
 // Only fixed codes and timestamps. No error strings, user names, balances or receipt contents.
-const events = [
+export const events = [
   "Bridge interrupted",
   "Bridge restored",
   "Offline save waiting",
@@ -39,6 +39,7 @@ export function recordEvent(code: Code) {
       rows[0] = { code, at: Date.now(), count: rows[0].count + 1 };
     else rows.unshift({ code, at: Date.now(), count: 1 });
     localStorage.setItem(key, JSON.stringify(rows.slice(0, 20)));
+    if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent("desk-event",{detail:code}));
   } catch {
     /* Diagnostic storage must never block a sale. */
   }

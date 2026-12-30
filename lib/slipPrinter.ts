@@ -188,12 +188,14 @@ export function slipBytes(doc: ReceiptDoc, shop: ShopInfo, cfg: SlipPrinterCfg, 
 }
 
 /** Sends the slip. Resolves when the printer took it; throws SlipPrintError with a code. */
+let printerTail = Promise.resolve();
 const printing=new Map<string,Promise<{confirmed:boolean;ms:number}>>();
 export function printSlip(doc: ReceiptDoc, shop: ShopInfo, cfgIn?: SlipPrinterCfg | null, copies = 1) {
   const key=JSON.stringify([cfgIn?.id,copies,doc,shop]);
   const pending=printing.get(key);
   if(pending)return pending;
-  const work=sendSlip(doc,shop,cfgIn,copies).catch(error=>{recordEvent("Printer interrupted");throw error}).finally(()=>printing.delete(key));
+  const work=printerTail.then(()=>sendSlip(doc,shop,cfgIn,copies)).catch(error=>{recordEvent("Printer interrupted");throw error}).finally(()=>printing.delete(key));
+  printerTail=work.then(()=>{},()=>{});
   printing.set(key,work);
   return work;
 }
