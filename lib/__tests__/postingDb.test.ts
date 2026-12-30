@@ -242,3 +242,12 @@ it.runIf(db)("counts bills with several returns once per business day", async ()
   const report = await GET(new NextRequest("http://localhost/api/reports/system?date="+date));
   expect((await report.json()).checks).toMatchObject({ returns:4, repeatReturns:1 });
 });
+
+it.runIf(db)("preserves audit history and publishes only committed counter changes",async()=>{
+ const rev=async()=> (await prisma.counterRevision.findUnique({where:{id:"counter"}}))?.revision??BigInt(0);
+ const prior=await rev();
+ await prisma.registerEntry.create({data:{date,kind:"SALE",amountInr:15}});
+ expect(await rev()).toBe(prior+BigInt(1));
+ await expect(prisma.auditLog.deleteMany({where:{id:"never"}})).rejects.toThrow("append only");
+ await expect(prisma.auditLog.updateMany({where:{id:"never"},data:{summary:"bad"}})).rejects.toThrow("append only");
+});

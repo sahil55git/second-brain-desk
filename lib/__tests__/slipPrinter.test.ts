@@ -54,3 +54,18 @@ it("shares concurrent sends of one receipt but allows deliberate later reprints"
  await send();expect(print).toHaveBeenCalledTimes(2);
  }finally{print.mockRestore()}
 });
+
+it("simulates a scale reading, paper failure and next queued receipt without automatic reprints", async()=>{
+ const {parseWeightLine}=await import("../scaleAscii");
+ const {printSlip}=await import("../slipPrinter");
+ const {MahadevPrinter}=await import("../native");
+ const kg=parseWeightLine("+ 012.345 kg")?.weightKg;
+ expect(kg).toBe(12.345);
+ const print=vi.spyOn(MahadevPrinter,"printJob").mockRejectedValueOnce(new Error("PAPER_OUT")).mockResolvedValue({sent:1,confirmed:true,ms:1});
+ const send=(no:string)=>printSlip({title:"BILL",no,rows:[{name:kg+" kg"}]},{name:"Sample"},{name:"Test",id:"nbt:test",paper:58,cut:false,kannada:false});
+ try{
+ const jobs=await Promise.allSettled([send("11"),send("12")]);
+ expect(jobs.map(j=>j.status)).toEqual(["rejected","fulfilled"]);
+ expect(print).toHaveBeenCalledTimes(2);
+ }finally{print.mockRestore()}
+});

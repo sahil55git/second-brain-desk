@@ -59,6 +59,8 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: local_ci_only
         run: |
+          NODE_PATH="$RUNNER_TEMP/offline-check/node_modules" node scripts/staging.cjs
           npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
           export PATH="$(find /usr/lib/postgresql -name initdb -printf '%h\n' | sort -V | tail -1):$PATH"
+          psql -X -v ON_ERROR_STOP=1 -c 'EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM "RegisterEntry" WHERE date=current_date::text AND kind='"'SALE'"' ORDER BY "createdAt" DESC LIMIT 50'
           bash scripts/recovery/test-drill.sh

@@ -1,3 +1,4 @@
+import {mirror,lanCopy} from "./counterJournal";
 import { verdict } from "./outbox";
 
 // One storage key per operation. A late acknowledgement cannot remove the next sale.
@@ -51,7 +52,10 @@ export async function submitBill(user: string, sale: object): Promise<Result> {
   try { persist(ticket); } catch {
     throw new Error("Cannot save on this device. Check storage before retrying.");
   }
-  return sendTicket(ticket);
+  await mirror(ticket);
+  const result=await sendTicket(ticket);
+  if(result.data.queued)lanCopy(ticket);
+  return result;
 }
 
 export function sendTicket(ticket: Ticket): Promise<Result> {
@@ -79,6 +83,7 @@ async function deliver(ticket: Ticket): Promise<Result> {
     const json = await res.json();
     const billNo = json?.data?.details?.billNo;
     if (res.ok && json?.data?.details?.clientId === body.clientId && Number.isSafeInteger(billNo) && billNo > 0) {
+      await mirror(ticket,true);
       localStorage.removeItem(key);
       changed();
       const gstDocNo = [json.gstDocNo, json.data.details.gstDocNo].find(v => typeof v === "string" && v.trim());
@@ -87,7 +92,9 @@ async function deliver(ticket: Ticket): Promise<Result> {
       return { data: { reference, details: { billNo } }, ...(gstDocNo ? { gstDocNo } : {}), ...(gstError ? { gstError } : {}) };
     }
     if (verdict(res.status) === "refused" && localStorage.getItem(key)) {
-      persist({ ...ticket, error: String(json?.error || "HTTP " + res.status).slice(0, 200) });
+      const refused={ ...ticket, error: String(json?.error || "HTTP " + res.status).slice(0, 200) };
+      persist(refused);
+      await mirror(refused);
     }
   } catch {
     // A timeout or unreadable reply may follow a committed sale. Replay the original ID.
@@ -108,4 +115,9 @@ export async function syncBills(user: string) {
     else if (!pendingBills(user).find(t => t.body.clientId === ticket.body.clientId)?.error) break;
   }
   return sent;
+}
+
+export function restoreTicket(user:string,ticket:Ticket){
+ if(!user||user!==ticket.body.counterUser||pendingBills(user).some(t=>t.body.clientId===ticket.body.clientId))return;
+ persist({...ticket,error:"Recovered copy. Check bill before retrying. / ಮೊದಲು ಬಿಲ್ ಪರಿಶೀಲಿಸಿ"});
 }

@@ -49,6 +49,14 @@ check)
   receipt database.cms
   echo "Backup checksum verified. Age in seconds: $age"
   ;;
+verify)
+  script=$(realpath "$0")
+  bash "$script" check
+  export LC_ALL=C
+  shopt -s nullglob
+  archives=("$DESK_BACKUP_DIR"/mahadev-????????T??????Z-*/)
+  exec bash "$script" drill "${archives[-1]}"
+  ;;
 drill)
   # No destination argument. A drill can only create a fresh isolated cluster.
   [[ $# == 2 ]] || exit 2

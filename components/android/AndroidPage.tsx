@@ -5,6 +5,7 @@
 // printers the phone can reach, keep the screen on, and the widget keys of every phone.
 import SlipPrinterSetup from "@/components/print/SlipPrinterSetup";
 import { useShop } from "@/components/print/ReceiptSheet";
+import { needsUpdate } from "@/lib/rollout";
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import {
@@ -83,6 +84,8 @@ function GetTheApp() {
 
 // ---------------------------------------------------------------------------
 function PhoneSettings() {
+  const [approved,setApproved]=useState(0);
+  useEffect(()=>{void fetch("/api/access/health",{cache:"no-store"}).then(r=>r.json()).then(v=>setApproved(v.android)).catch(()=>{})},[]);
   const { data: session } = useSession();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const isOwner = (session?.user as any)?.role === "OWNER";
@@ -248,6 +251,7 @@ function PhoneSettings() {
         <div><h1>📱 This phone</h1><div className="hub-m">Mahadev Desk app {info ? `v${info.version} (${info.build}) · ${info.model} · Android SDK ${info.sdk}` : ""}</div></div>
         <nav className="hub-links"><a className="hub-btn" href={APK_URL}>⬇️ Get the newest app</a></nav>
       </header>
+      {info&&needsUpdate(info.build,approved)&&<p role="status">⬇ Update available · ಆ್ಯಪ್ ನವೀಕರಿಸಿ · {approved}. Sync bills first. Keep app data.</p>}
       {msg && <div className={`and-msg${msg.ok ? " ok" : ""}`} role="status">{msg.t}</div>}
 
       <section className="hub-card">

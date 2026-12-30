@@ -1,0 +1,9 @@
+[Unit]
+Description=Mahadev weekly recovery rehearsal
+
+[Timer]
+OnCalendar=Sun *-*-* 07:30:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target

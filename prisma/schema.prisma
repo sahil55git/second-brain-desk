@@ -593,6 +593,7 @@ model RegisterEntry {
   updatedAt DateTime @updatedAt
 
   @@index([date])
+  @@index([date, kind, createdAt])
   @@index([partyId])
 }
 
@@ -1493,6 +1494,7 @@ model DeskEvent {
   duration Int?
   at DateTime @default(now())
   @@index([at])
+  @@index([login, code, at])
 }
 model DeskRollup {
   date String @id
@@ -1502,4 +1504,9 @@ model DeskRollup {
 model DeskUpgrade {
   version String @id
   at DateTime @default(now())
+}
+
+model CounterRevision {
+  id String @id
+  revision BigInt @default(0)
 }

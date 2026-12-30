@@ -89,3 +89,16 @@ it.each(["SC-123", null])("recovers a GST replay with stored number %s without r
   expect(values.size).toBe(0);
   expect(network).toHaveBeenCalledTimes(2);
 });
+
+it("keeps recovered copies for manual review under the original login",async()=>{
+ const {restoreTicket}=await import("../counterOutbox");
+ network.mockRejectedValue(new Error("offline"));
+ await submitBill("alice",sale);
+ const ticket=pendingBills("alice")[0];
+ values.clear();
+ restoreTicket("bob",ticket);
+ expect(values.size).toBe(0);
+ restoreTicket("alice",ticket);
+ expect(pendingBills("alice")[0].error).toMatch(/Recovered/);
+ expect(await syncBills("alice")).toEqual([]);
+});

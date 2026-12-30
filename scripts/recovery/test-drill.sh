@@ -10,5 +10,5 @@ export DESK_RECEIPT_DIR="$scratch" DESK_BACKUP_DIR="$scratch/archives" DESK_CERT
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=Disposable -keyout "$DESK_KEY" -out "$DESK_CERT" 2>/dev/null
 bash desk-backup.sh backup
 bash desk-backup.sh check
-bash desk-backup.sh drill "$DESK_BACKUP_DIR"/mahadev-*
+bash desk-backup.sh verify
 node -e 'const a=require(process.env.DESK_RECEIPT_DIR+"/check.json"),b=require(process.env.DESK_RECEIPT_DIR+"/drill.json"); if(!a.digest||a.digest!==b.digest||b.kind!=="drill") process.exit(1)'

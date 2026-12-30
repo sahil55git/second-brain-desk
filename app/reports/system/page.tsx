@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import {defaultRollout} from "@/lib/rollout";
 import type { SystemReport } from "@/lib/systemServer";
 import { businessDate } from "@/lib/register";
 import styles from "../operations/page.module.css";
@@ -24,6 +25,7 @@ export default function System() {
     [busy, work] = useState(false);
   const [idle, timeout] = useState("0"),
     [approval, approve] = useState(false);
+  const [flags,configure]=useState(defaultRollout);
   const [legacy, unassigned] = useState<string[]>([]);
   useEffect(() => {
     const items: string[] = [];
@@ -55,6 +57,7 @@ export default function System() {
         if (!r.ok) throw Error(v.error);
         if (!ctrl.signal.aborted) {
           set(v);
+          configure(v.flags);
           timeout(String(v.idle));
           approve(v.sessionApproval);
         }
@@ -80,6 +83,7 @@ export default function System() {
           reason,
           date,
           version: d.version,
+          flags, previous:d.flags,
           idle: Number(idle),
           approval,
         }),
@@ -274,6 +278,12 @@ export default function System() {
       )}
       {d && tab === 1 && (
         <>
+          <section>
+            <h2>Release controls</h2>
+            {(["sync","errors","command"] as const).map((key,i)=><label key={key}>{["Refresh counter across devices","Report app errors","Owner command centre"][i]}<input type="checkbox" checked={flags[key]} onChange={e=>configure({...flags,[key]:e.target.checked})}/></label>)}
+            <label>Approved Android build (0 hides reminder)<input type="number" min="0" value={flags.android} onChange={e=>configure({...flags,android:Number(e.target.value)})}/></label>
+            <button disabled={busy} onClick={()=>change("rollout","Apply release controls")}>✓ Apply controls</button>
+          </section>
           <section>
             <h2>Sign-in policy</h2>
             <label>

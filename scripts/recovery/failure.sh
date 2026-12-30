@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-case "$1" in mahadev-check|mahadev-backup) ;; *) exit 2;; esac
+case "$1" in mahadev-check|mahadev-drill|mahadev-backup) ;; *) exit 2;; esac
 dir="${XDG_STATE_HOME:-$HOME/.local/state}/mahadev"
 mkdir -p "$dir"
 stamp=$(date -u +%FT%TZ)
