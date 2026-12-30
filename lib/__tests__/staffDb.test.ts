@@ -19,6 +19,9 @@ const date = businessDate(Date.now());
 const sale = { date, kind: "SALE", counterBill: true, amountInr: 1000, item: "sunflower", qty: 10, rateInr: 100, unit: "kg", paymentMode: "CASH" };
 it.runIf(db)("keeps staff, supervisor and owner changes separate and logs decisions", async () => {
   const staff = await prisma.user.create({data:{ username: token.username, name: token.name, passwordHash: "dummy", role:"STAFF", profileKey:"counter" }});
+  const command = await import("@/app/api/reports/command/route");
+  expect((await command.GET(req({}))).status).toBe(403);
+  expect((await command.POST(req({}))).status).toBe(403);
   const system = await import("@/app/api/reports/system/route");
   expect((await system.GET(req({}))).status).toBe(403);
   expect((await system.POST(req({action:"policy"}))).status).toBe(403);

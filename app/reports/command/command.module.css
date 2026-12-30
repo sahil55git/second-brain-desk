@@ -1,0 +1,142 @@
+.wrap {
+  background: #f4f6f2;
+  color: #193b38;
+  max-width: 920px;
+  margin: auto;
+  padding: 18px 15px 145px;
+  min-height: 100vh;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color-scheme: light;
+}
+.wrap header,
+.title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.wrap h1 {
+  font-size: clamp(22px, 4vw, 32px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+.wrap a {
+  color: #126254;
+  text-decoration: underline;
+  font-weight: 650;
+  padding: 10px 0;
+}
+.wrap button,
+.wrap input,
+.wrap select,
+.wrap summary {
+  background: #fff !important;
+  color: #154740 !important;
+  padding: 10px;
+  border: 1px solid #aac7bc;
+  border-radius: 11px;
+  min-height: 46px;
+  max-width: 100%;
+  font: inherit;
+  cursor: pointer;
+}
+.wrap input:not([type="checkbox"]),
+.wrap select {
+  display: block;
+  width: 100%;
+  margin: 5px 0;
+}
+.wrap .title input {
+  width: auto;
+}
+.wrap input[type="checkbox"] {
+  min-height: 20px;
+  vertical-align: middle;
+  width: 20px;
+}
+.wrap button:disabled {
+  opacity: 0.6;
+}
+.tiles,
+.pair,
+.wrap nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wrap .tiles button {
+  text-align: left;
+  background: #123f3d !important;
+  color: #fff !important;
+  padding: 14px;
+  border: 0;
+  border-radius: 16px;
+}
+.tiles small {
+  color: #c9e4db;
+}
+.wrap strong {
+  display: block;
+  font-weight: 720;
+}
+.tiles strong {
+  font-size: clamp(19px, 3vw, 26px);
+}
+.wrap nav {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.wrap nav button {
+  padding: 7px 1px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.wrap button[aria-pressed="true"] {
+  background: #ffdf9b !important;
+  border-color: #d4ac61;
+}
+.wrap section {
+  padding: 16px;
+  background: white;
+  border: 1px solid #d4e2dc;
+  margin: 15px 0;
+  border-radius: 18px;
+}
+.wrap h2 {
+  font-size: 20px;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  margin-bottom: 10px;
+}
+.wrap p,
+.wrap details,
+.wrap article,
+.wrap label {
+  display: block;
+  margin: 10px 0;
+}
+.wrap article {
+  padding: 11px 0;
+  border-top: 1px solid #dbe4df;
+}
+.wrap article button {
+  display: block;
+  margin-top: 9px;
+}
+.wrap p {
+  font-size: 14px;
+  color: #425f5b;
+}
+.wrap p[role="alert"] {
+  color: #9a3c12;
+}
+@media (min-width: 740px) {
+  .tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .wrap nav {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}

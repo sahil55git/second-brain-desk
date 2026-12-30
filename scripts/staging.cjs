@@ -64,6 +64,45 @@ const server = spawn(
         );
       }
     }
+    await page.goto(url + "/reports/command");
+    await page.getByText("Check first", { exact: true }).waitFor();
+    for (const width of [360, 768, 1024]) {
+      await page.setViewportSize({ width, height: 820 });
+      for (const [tab, heading] of Object.entries({
+        Review: "Check first",
+        Stock: "Stock reconciliation",
+        Shifts: "Shift handovers",
+        Mill: "Own crushing",
+        Buying: "Replenishment",
+        Profit: "Operating estimate",
+        Credit: "Collections · oldest",
+        Tasks: "My follow-ups",
+      })) {
+        await page
+          .locator("main nav button[aria-pressed]")
+          .filter({ hasText: new RegExp("^" + tab + "$") })
+          .first()
+          .click();
+        await page
+          .locator("main h2")
+          .filter({ hasText: heading })
+          .first()
+          .waitFor();
+        assert(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+          tab + " at " + width,
+        );
+        if (process.env.CHROME_BIN && width === 360 && tab === "Review")
+          await page.screenshot({ path: "../owner43.png" });
+      }
+    }
+    await page.getByLabel("Action", { exact: true }).fill("Test follow-up");
+    await page.getByText("＋ Add task", { exact: true }).click();
+    await page.getByText("Saved to your tasks").waitFor();
+    await page.getByText("✓ Complete", { exact: true }).first().click();
+    await page.getByText("Completed", { exact: true }).waitFor();
     const result = await page.evaluate(async (user) => {
       const body = {
         date: "2025-04-10",
