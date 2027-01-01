@@ -1,9 +1,9 @@
-// Employees: list with balances (GET) and add one (POST). Owner-only.
+// Employees: list with balances, and each person's totals for ?month= or ?from=&to= (GET) and add one (POST). Owner-only.
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
 import { businessDate } from "@/lib/register";
-import { isDate, isMonth, MAX_DAILY_WAGE_INR, payTypeOf, round2 } from "@/lib/employeeLedger";
+import { isDate, ledgerForPeriod, MAX_DAILY_WAGE_INR, parsePeriod, payTypeOf, round2 } from "@/lib/employeeLedger";
 import { currentMonth, ownerGate, shapeEmployee } from "@/lib/employeeServer";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +12,10 @@ export async function GET(req: NextRequest) {
   const user = await getUser(req);
   const blocked = ownerGate(user);
   if (blocked) return blocked;
-  const m = req.nextUrl.searchParams.get("month");
-  const month = isMonth(m) ? m : currentMonth();
+  const parsed = parsePeriod((k) => req.nextUrl.searchParams.get(k));
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const { period } = parsed;
+  const month = period.month ?? currentMonth();
   const r = await safeDbCall(() =>
     prisma.employee.findMany({
       orderBy: [{ active: "desc" }, { name: "asc" }],
@@ -21,7 +23,10 @@ export async function GET(req: NextRequest) {
     })
   );
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
-  return NextResponse.json({ month, data: r.data.map((e) => shapeEmployee(e, e.entries, month)) });
+  return NextResponse.json({ month, data: r.data.map((e) => {
+    const t = ledgerForPeriod(e.entries, period);
+    return { ...shapeEmployee(e, e.entries, month), period: { openingInr: t.openingInr, creditInr: t.creditInr, debitInr: t.debitInr, closingInr: t.closingInr } };
+  }) });
 }
 
 export async function POST(req: NextRequest) {

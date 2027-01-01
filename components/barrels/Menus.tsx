@@ -13,11 +13,13 @@ export function Dropdown({ label, title, className = "bd-btn", children, width =
     if (!pos) return;
     const off = () => setPos(null);
     const key = (e: KeyboardEvent) => e.key === "Escape" && off();
-    window.addEventListener("scroll", off, true);
+    // a page scroll closes the menu; scrolling a long menu itself must not
+    const scrolled = (e: Event) => { if (!(e.target instanceof Element && e.target.closest(".bd-menu"))) off(); };
+    window.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", off);
     window.addEventListener("keydown", key);
     return () => {
-      window.removeEventListener("scroll", off, true);
+      window.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", off);
       window.removeEventListener("keydown", key);
     };

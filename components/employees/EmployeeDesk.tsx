@@ -9,14 +9,15 @@
 // Credit = earned, debit = paid or deducted. Positive balance: the shop owes the person.
 // Negative: the person holds an advance. Edits and deletes need a reason and stay in the history.
 import ShareButton from "@/components/share/ShareButton";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, L, rs } from "@/components/barrels/shared";
 import { Dropdown, MenuBtn, MenuHead } from "@/components/barrels/Menus";
 import StaffQuick from "@/components/employees/StaffQuick";
 import { printArea } from "@/components/print/PrintButton";
 import { downloadText } from "@/components/barrels/fleet/types";
+import { businessDate } from "@/lib/register";
 import { filterStaff } from "@/lib/staffRules";
-import { ENTRY_GROUPS, ENTRY_ICON, ENTRY_TYPES, daysText, earnedForDays, ledgerCsv, monthLabel, monthlySalarySummary, payrollSettle, TYPE_LABEL, wageAmount, type EntryType, type PayType } from "@/lib/employeeLedger";
+import { ENTRY_GROUPS, ENTRY_ICON, ENTRY_TYPES, daysText, earnedForDays, ledgerCsv, monthLabel, monthlySalarySummary, monthsBetween, payrollSettle, periodLabel, periodQuery, TYPE_LABEL, wageAmount, type EntryType, type PayType, type Period } from "@/lib/employeeLedger";
 
 interface Emp {
   id: string; name: string; role: string; phone: string | null; monthlySalaryInr: number; joinDate: string; active: boolean;
@@ -26,7 +27,8 @@ interface Emp {
 }
 interface Row { id: string; date: string; month: string; type: EntryType; creditInr: number; debitInr: number; mode: string | null; note: string | null; editNote: string | null; enteredBy: string | null; balanceInr: number }
 interface Ev { id: string; action: string; by: string; at: string; entryId: string | null; detail: Record<string, unknown> | null }
-interface LedgerData { month: string; employee: Emp; openingInr: number; creditInr: number; debitInr: number; closingInr: number; rows: Row[]; months: string[]; events: Ev[] }
+interface LedgerData { period: Period; employee: Emp; openingInr: number; creditInr: number; debitInr: number; closingInr: number; rows: Row[]; months: string[]; events: Ev[] }
+type ReportRow = Emp & { period: { openingInr: number; creditInr: number; debitInr: number; closingInr: number } };
 interface PayRow { id: string; name: string; role: string; monthlySalaryInr: number; payType: PayType; dailyWageInr: number | null; wageDays: number; wageEarnedInr: number; balanceInr: number; posted: boolean; salary: ReturnType<typeof monthlySalarySummary>; carriedInr: number; cutsInr: number; advanceInr: number }
 
 type Tab = "staff" | "ledger" | "wages" | "pay" | "report";
@@ -34,6 +36,7 @@ const abs = (n: number) => rs(Math.abs(n));
 const balText = (n: number) => (n === 0 ? "₹0" : abs(n));
 const balLabel = (n: number) => (n > 0 ? "We owe" : n < 0 ? "Advance with him" : "Settled");
 const balCls = (n: number) => (n > 0 ? "o" : n < 0 ? "g" : "");
+const todayIst = () => businessDate(Date.now());
 const dmy = (d: string) => d.split("-").reverse().join("-");
 /** About one month of pay (a daily-wage person: 26 working days), for the "advance too big" flag. */
 const monthPay = (e: { payType: PayType; monthlySalaryInr: number; dailyWageInr: number | null }) => (e.payType === "DAILY" ? (e.dailyWageInr ?? 0) * 26 : e.monthlySalaryInr);
@@ -70,6 +73,34 @@ function EntryMenu({ onPick, label = "＋ Entry ▾", className = "bd-btn primar
   );
 }
 
+/** All history (the default), one month, or custom from / to dates. */
+function PeriodPicker({ period, setPeriod, months }: { period: Period; setPeriod: (p: Period) => void; months: string[] }) {
+  return (
+    <Dropdown label={`🗓️ ${period.from || period.to ? "Custom" : periodLabel(period)} ▾`} width={220}>
+      {(close) => (
+        <>
+          <MenuBtn onClick={() => { setPeriod({}); close(); }}>📚 All history</MenuBtn>
+          <MenuBtn onClick={() => { const t = todayIst(); setPeriod({ from: `${t.slice(0, 7)}-01`, to: t }); close(); }}>📅 Custom dates…</MenuBtn>
+          <MenuHead>ONE MONTH</MenuHead>
+          {months.map((m) => <MenuBtn key={m} onClick={() => { setPeriod({ month: m }); close(); }}>{monthLabel(m)}</MenuBtn>)}
+        </>
+      )}
+    </Dropdown>
+  );
+}
+/** The two date boxes, shown only while custom dates are chosen. */
+function PeriodDates({ period, setPeriod }: { period: Period; setPeriod: (p: Period) => void }) {
+  if (!period.from && !period.to) return null;
+  const { from, to } = period;
+  // moving one end past the other brings the other along, so the range is never back to front
+  return (
+    <div className="emp-dates bd-noprint">
+      <label>From<input type="date" value={from ?? ""} onChange={(e) => { const v = e.target.value; setPeriod({ from: v || undefined, to: v && to && v > to ? v : to }); }} /></label>
+      <label>To<input type="date" value={to ?? ""} onChange={(e) => { const v = e.target.value; setPeriod({ from: v && from && v < from ? v : from, to: v || undefined }); }} /></label>
+    </div>
+  );
+}
+
 function Line({ k, v, cls, strong }: { k: React.ReactNode; v: React.ReactNode; cls?: string; strong?: boolean }) {
   return <div className={`emp-line${strong ? " strong" : ""}${cls ? ` ${cls}` : ""}`}><span>{k}</span><b>{v}</b></div>;
 }
@@ -84,6 +115,7 @@ export default function EmployeeDesk() {
   const [err, setErr] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [who, setWho] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period>({}); // ledger: all history until a month or dates are chosen
   const [ledgerVersion, setLedgerVersion] = useState(0);
   const [adding, setAdding] = useState<{ emp: string; type?: string } | null>(null);
   const [newEmp, setNewEmp] = useState(false);
@@ -186,7 +218,7 @@ export default function EmployeeDesk() {
           )}
 
           {tab === "ledger" && emps && (
-            <LedgerView key={ledgerVersion} emps={emps} who={who ?? emps[0]?.id ?? null} setWho={setWho} month={month} setMonth={setMonth} onAdd={(emp, type) => setAdding({ emp, type })} onEdit={setEditEmp} onChanged={() => loadList()} flash={flash} />
+            <LedgerView key={ledgerVersion} emps={emps} who={who ?? emps[0]?.id ?? null} setWho={setWho} period={period} setPeriod={setPeriod} onAdd={(emp, type) => setAdding({ emp, type })} onEdit={setEditEmp} onChanged={() => loadList()} flash={flash} />
           )}
           {tab === "wages" && emps && <WagesView onDone={(t) => { loadList(); flash(t); }} onNew={() => setNewEmp(true)} />}
           {tab === "pay" && emps && <PayView month={month ?? ""} setMonth={setMonth} onDone={(t) => { loadList(); flash(t); }} />}
@@ -204,8 +236,8 @@ export default function EmployeeDesk() {
 }
 
 // ---------------------------------------------------------------------------
-function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onEdit, onChanged, flash }: {
-  emps: Emp[]; who: string | null; setWho: (id: string) => void; month: string | null; setMonth: (m: string) => void;
+function LedgerView({ emps, who, setWho, period, setPeriod, onAdd, onEdit, onChanged, flash }: {
+  emps: Emp[]; who: string | null; setWho: (id: string) => void; period: Period; setPeriod: (p: Period) => void;
   onAdd: (emp: string, type?: string) => void; onEdit: (e: Emp) => void; onChanged: () => void; flash: (t: string) => void;
 }) {
   const narrow = useNarrow();
@@ -213,19 +245,23 @@ function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onEdit, onChang
   const [err, setErr] = useState<string | null>(null);
   const [fix, setFix] = useState<{ row: Row; mode: "edit" | "delete" } | null>(null);
   const [showHist, setShowHist] = useState(false);
+  const seq = useRef(0);
   const load = useCallback(async () => {
     if (!who) return;
+    const mine = ++seq.current; // a slow earlier answer must not replace a newer one
     try {
-      setD(await api<LedgerData>(`/api/employees/${who}?month=${month ?? ""}`));
+      const j = await api<LedgerData>(`/api/employees/${who}${periodQuery(period)}`);
+      if (mine !== seq.current) return;
+      setD(j);
       setErr(null);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not load.");
+      if (mine === seq.current) setErr(e instanceof Error ? e.message : "Could not load.");
     }
-  }, [who, month]);
+  }, [who, period]);
   useEffect(() => { load(); }, [load]);
   if (!who) return <div className="bd-card bd-m">Add an employee first.</div>;
   const e = d?.employee;
-  const salary = e?.payType === "MONTHLY" && d && d.month >= e.joinDate.slice(0, 7)
+  const salary = e?.payType === "MONTHLY" && d?.period.month && d.period.month >= e.joinDate.slice(0, 7)
     ? monthlySalarySummary(d.openingInr, d.rows, e.monthlySalaryInr)
     : null;
   const refresh = () => { load(); onChanged(); };
@@ -245,17 +281,15 @@ function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onEdit, onChang
         )}
       </div>
       <div className="emp-pick bd-noprint">
-        <Dropdown label={`🗓️ ${d ? monthLabel(d.month) : "Month"} ▾`} width={190}>
-          {(close) => (d?.months ?? []).map((m) => <MenuBtn key={m} onClick={() => { setMonth(m); close(); }}>{monthLabel(m)}</MenuBtn>)}
-        </Dropdown>
-        <ShareButton area="#emp-print" className="bd-btn" title={`Ledger ${e?.name ?? ""} ${d ? monthLabel(d.month) : ""}`.trim()} url={false} />
+        <PeriodPicker period={period} setPeriod={setPeriod} months={d?.months ?? []} />
+        <ShareButton area="#emp-print" className="bd-btn" title={`Ledger ${e?.name ?? ""} ${d ? periodLabel(d.period) : ""}`.trim()} url={false} />
         <Dropdown label="⋯ More ▾" className="bd-btn" width={250}>
           {(close) => (
             <>
               <MenuHead>PRINT</MenuHead>
               <MenuBtn onClick={() => { close(); printArea("#emp-print"); }}>📄 Ledger statement (A4)</MenuBtn>
               <MenuHead>EXPORT</MenuHead>
-              <MenuBtn off={!d} onClick={() => { close(); if (d && e) downloadText(`ledger-${e.name}-${d.month}.csv`, "﻿" + ledgerCsv(e.name, d.month, d.openingInr, d.rows)); }}>📊 Excel file (CSV)</MenuBtn>
+              <MenuBtn off={!d} onClick={() => { close(); if (d && e) downloadText(`ledger-${e.name}-${periodLabel(d.period).replace(/ /g, "-")}.csv`, "﻿" + ledgerCsv(e.name, periodLabel(d.period), d.openingInr, d.rows)); }}>📊 Excel file (CSV)</MenuBtn>
               <MenuHead>THIS PERSON</MenuHead>
               <MenuBtn off={!e} onClick={() => { close(); const x = emps.find((y) => y.id === who); if (x) onEdit(x); }}>✎ Edit details</MenuBtn>
               <MenuBtn onClick={() => { close(); setShowHist(true); }}>🕘 Show history</MenuBtn>
@@ -263,6 +297,7 @@ function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onEdit, onChang
           )}
         </Dropdown>
       </div>
+      <PeriodDates period={period} setPeriod={setPeriod} />
       <div className="emp-quick bd-noprint">
         <button className="bd-btn primary" onClick={() => onAdd(who, "ADV")}>💸 Advance</button>
         <button className="bd-btn primary" onClick={() => onAdd(who, "PAY")}>💵 Paid</button>
@@ -273,9 +308,9 @@ function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onEdit, onChang
       {e && d && (
         <>
           <h2 style={{ margin: "4px 0 0" }}>{e.name}</h2>
-          <div className="bd-m small">{e.role} · {payText(e)} · joined {dmy(e.joinDate)} · statement for {monthLabel(d.month)}</div>
+          <div className="bd-m small">{e.role} · {payText(e)} · joined {dmy(e.joinDate)} · statement: {periodLabel(d.period)}</div>
 
-          <h3 className="emp-h">1 · Balance for the month</h3>
+          <h3 className="emp-h">1 · Balance{d.period.month ? " for the month" : d.period.from || d.period.to ? " for these dates" : ""}</h3>
           <div className="emp-box">
             <Line k="Opening balance" v={signed(d.openingInr)} />
             <Line k="＋ Earned" v={rs(d.creditInr)} cls="g" />
@@ -309,10 +344,10 @@ function LedgerView({ emps, who, setWho, month, setMonth, onAdd, onEdit, onChang
                 </tr>
               </thead>
               <tbody>
-                {d.rows.length === 0 && <tr><td colSpan={narrow ? 5 : 7} className="bd-m">No entries in this month.</td></tr>}
+                {d.rows.length === 0 && <tr><td colSpan={narrow ? 5 : 7} className="bd-m">{d.period.month ? "No entries in this month." : d.period.from || d.period.to ? "No entries between these dates." : "No entries yet."}</td></tr>}
                 {d.rows.map((r) => (
                   <tr key={r.id}>
-                    <td className="nw">{narrow ? dm(r.date) : dmy(r.date)}</td>
+                    <td className="nw">{!narrow ? dmy(r.date) : d.period.month ? dm(r.date) : `${dm(r.date)}-${r.date.slice(2, 4)}`}</td>
                     <td>
                       <span className={`bd-chip ${r.creditInr ? "g" : "r"}`}>{TYPE_LABEL[r.type] ?? r.type}</span>
                       {narrow && r.note && <div className="bd-m tiny">{r.note}{r.editNote ? ` ✎ ${r.editNote}` : ""}</div>}
@@ -497,40 +532,79 @@ function PayView({ month, setMonth, onDone }: { month: string; setMonth: (m: str
 
 // ---------------------------------------------------------------------------
 function ReportView({ emps }: { emps: Emp[] }) {
-  const csv = () => downloadText("employee-balances.csv", "﻿" + ["Employee,Role,Pay,Earned (total),Paid (total),Balance", ...emps.map((e) => [e.name, e.role, payText(e).replace(/,/g, ""), e.creditInr, e.debitInr, e.balanceInr].join(","))].join("\r\n"));
+  const narrow = useNarrow(); // phone: pay and the remark go under the name so the closing balance fits
+  const [period, setPeriod] = useState<Period>({});
+  const [got, setGot] = useState<{ period: Period; rows: ReportRow[] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<{ data: ReportRow[] }>(`/api/employees${periodQuery(period)}`)
+      .then((j) => { if (live) { setGot({ period, rows: j.data }); setErr(null); } })
+      .catch((e) => { if (live) setErr(e instanceof Error ? e.message : "Could not load."); });
+    return () => { live = false; };
+  }, [period, emps]);
+  const thisMonth = todayIst().slice(0, 7);
+  const months = monthsBetween(emps.map((e) => e.joinDate.slice(0, 7)).sort()[0] ?? thisMonth, thisMonth);
+  // heading, table and file all describe the figures loaded, never a period still loading
+  const rows = got?.rows ?? [];
+  const label = periodLabel(got?.period ?? period);
+  const ranged = !!got && !!(got.period.month || got.period.from || got.period.to);
+  const sum = (k: "openingInr" | "creditInr" | "debitInr" | "closingInr") => Math.round(rows.reduce((a, e) => a + e.period[k], 0) * 100) / 100;
+  const csv = () => {
+    const q = (v: unknown) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+    downloadText(`employee-balances-${label.replace(/ /g, "-")}.csv`, "﻿" + [["Employee", "Role", "Pay", "Period", "Opening", "Earned", "Paid / deducted", "Closing balance"], ...rows.map((e) => [e.name, e.role, payText(e), label, e.period.openingInr, e.period.creditInr, e.period.debitInr, e.period.closingInr])].map((r) => r.map(q).join(",")).join("\r\n"));
+  };
   return (
     <div className="bd-card" id="emp-report">
-      <div className="bd-row bd-gap">
-        <h2 style={{ margin: 0 }}>📊 Balance of every employee</h2>
-        <span className="bd-noprint" style={{ marginLeft: "auto", display: "inline-flex", gap: 8 }}>
-          <ShareButton area="#emp-report" className="bd-btn" title="Employee balances" url={false} />
-          <Dropdown label="🖨️ Print and export ▾" width={240}>
-            {(close) => (
-              <>
-                <MenuBtn onClick={() => { close(); printArea("#emp-report"); }}>📄 All balances (A4)</MenuBtn>
-                <MenuBtn onClick={() => { close(); csv(); }}>📊 Excel file (CSV)</MenuBtn>
-              </>
-            )}
-          </Dropdown>
-        </span>
+      <h2 style={{ margin: "0 0 2px" }}>📊 Balance of every employee</h2>
+      <div className="bd-m small" style={{ marginBottom: 8 }}>{label}</div>
+      <div className="emp-pick bd-noprint">
+        <PeriodPicker period={period} setPeriod={setPeriod} months={months} />
+        <ShareButton area="#emp-report" className="bd-btn" title={`Employee balances ${label}`} url={false} />
+        <Dropdown label="🖨️ Print ▾" width={240}>
+          {(close) => (
+            <>
+              <MenuBtn off={!got} onClick={() => { close(); printArea("#emp-report"); }}>📄 All balances (A4)</MenuBtn>
+              <MenuBtn off={!got} onClick={() => { close(); csv(); }}>📊 Excel file (CSV)</MenuBtn>
+            </>
+          )}
+        </Dropdown>
       </div>
-      <div className="bd-tablewrap">
-        <table className="bd-table">
-          <thead><tr><th>Person</th><th className="num">Pay</th><th className="num">Earned</th><th className="num">Paid</th><th className="num">Balance</th><th /></tr></thead>
-          <tbody>
-            {emps.map((e) => (
-              <tr key={e.id} className={e.balanceInr < 0 && -e.balanceInr > monthPay(e) ? "alert" : ""}>
-                <td><b>{e.name}</b>{!e.active && <span className="bd-m tiny"> · left</span>}<div className="bd-m tiny">{e.role}</div></td>
-                <td className="num">{payText(e)}</td>
-                <td className="num">{rs(e.creditInr)}</td>
-                <td className="num">{rs(e.debitInr)}</td>
-                <td className="num"><b>{e.balanceInr < 0 ? "−" : ""}{balText(e.balanceInr)}</b></td>
-                <td>{e.balanceInr > 0 ? "we owe" : e.balanceInr < 0 ? (-e.balanceInr > monthPay(e) ? "🚩 advance above one month's pay" : "advance") : "settled"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <PeriodDates period={period} setPeriod={setPeriod} />
+      {err && <div className="bd-err">{err}</div>}
+      {!got && !err && <div className="bd-m">Loading…</div>}
+      {got && (
+        <div className="bd-tablewrap">
+          <table className={`bd-table${narrow ? " emp-tbl" : ""}`}>
+            <thead><tr><th>Person</th>{!narrow && <th className="num">Pay</th>}{ranged && <th className="num">Opening</th>}<th className="num">Earned</th><th className="num">Paid</th><th className="num">{ranged ? "Closing" : "Balance"}</th>{!narrow && <th />}</tr></thead>
+            <tbody>
+              {rows.map((e) => {
+                const bal = e.period.closingInr;
+                const big = bal < 0 && -bal > monthPay(e);
+                const remark = bal > 0 ? "we owe" : bal < 0 ? (big ? "🚩 advance above one month's pay" : "advance") : "settled";
+                return (
+                  <tr key={e.id} className={big ? "alert" : ""}>
+                    <td><b>{e.name}</b>{!e.active && <span className="bd-m tiny"> · left</span>}<div className="bd-m tiny">{e.role}{narrow ? ` · ${payText(e)} · ${remark}` : ""}</div></td>
+                    {!narrow && <td className="num">{payText(e)}</td>}
+                    {ranged && <td className="num">{signed(e.period.openingInr)}</td>}
+                    <td className="num">{rs(e.period.creditInr)}</td>
+                    <td className="num">{rs(e.period.debitInr)}</td>
+                    <td className="num"><b>{signed(bal)}</b></td>
+                    {!narrow && <td>{remark}</td>}
+                  </tr>
+                );
+              })}
+              {rows.length > 1 && (
+                <tr>
+                  <td><b>Total</b></td>{!narrow && <td />}
+                  {ranged && <td className="num"><b>{signed(sum("openingInr"))}</b></td>}
+                  <td className="num"><b>{rs(sum("creditInr"))}</b></td><td className="num"><b>{rs(sum("debitInr"))}</b></td><td className="num"><b>{signed(sum("closingInr"))}</b></td>{!narrow && <td />}
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
