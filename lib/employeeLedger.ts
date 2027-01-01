@@ -153,6 +153,46 @@ export function monthsBetween(first: string, last: string): string[] {
   return recentMonths(last, count);
 }
 
+/** Finished months with no "salary earned" line, oldest first, from joining or the first entry (the later one).
+ *  Until they are posted, every payment in them shows as an advance. Months before the ledger began are left out. */
+export function unpostedSalaryMonths(joinMonth: string, lines: { month: string; type: string }[], current: string): string[] {
+  const first = lines.map((l) => l.month).sort()[0];
+  if (!first) return [];
+  const start = first > joinMonth ? first : joinMonth;
+  const posted = new Set(lines.filter((l) => l.type === "EARN").map((l) => l.month));
+  return start >= current ? [] : monthsBetween(start, current).filter((m) => m < current && !posted.has(m)).reverse();
+}
+
+export interface TypeTotals { salaryInr: number; wagesInr: number; wageDays: number; bonusInr: number; openingInr: number; advancesInr: number; paidInr: number; deductedInr: number; cashInr: number; upiInr: number; bankInr: number; entries: number }
+type DetailLine = LedgerLine & { type: string; mode?: string | null; days?: number | null };
+/** What the credits and debits are made of: salary, wages, bonus / advances, payments, deductions, and how the money went out. */
+export function typeTotals(lines: DetailLine[]): TypeTotals {
+  const c = (t: EntryType) => round2(lines.reduce((a, l) => a + (l.type === t ? l.creditInr : 0), 0));
+  const d = (t: EntryType) => round2(lines.reduce((a, l) => a + (l.type === t ? l.debitInr : 0), 0));
+  const m = (x: Mode) => round2(lines.reduce((a, l) => a + (l.mode === x ? l.debitInr : 0), 0));
+  return {
+    salaryInr: c("EARN"), wagesInr: c("WAGE"), wageDays: lines.reduce((a, l) => a + (l.type === "WAGE" ? l.days ?? 0 : 0), 0), bonusInr: c("BONUS"),
+    openingInr: balanceOf(lines.filter((l) => l.type === "OPEN")), advancesInr: d("ADV"), paidInr: d("PAY"), deductedInr: d("CUT"),
+    cashInr: m("CASH"), upiInr: m("UPI"), bankInr: m("BANK"), entries: lines.length,
+  };
+}
+
+export interface MonthRow extends TypeTotals { month: string; startInr: number; creditInr: number; debitInr: number; closingInr: number }
+/** One line per month, oldest first, months with no entries included, each starting from the balance before it. */
+export function monthRows(lines: (DetailLine & { month: string })[], openingInr = 0, span?: { first: string; last: string }): MonthRow[] {
+  const ms = lines.map((l) => l.month).sort();
+  const first = span?.first ?? ms[0];
+  const last = span?.last ?? ms[ms.length - 1];
+  if (!first || !last) return [];
+  let run = openingInr;
+  return monthsBetween(first, last).reverse().map((month) => {
+    const mine = lines.filter((l) => l.month === month);
+    const startInr = run;
+    run = round2(run + balanceOf(mine));
+    return { month, startInr, creditInr: round2(mine.reduce((a, l) => a + l.creditInr, 0)), debitInr: round2(mine.reduce((a, l) => a + l.debitInr, 0)), closingInr: run, ...typeTotals(mine) };
+  });
+}
+
 /** What a ledger or report covers: one month, a date range (either end may be open), or nothing set = all history. */
 export interface Period { month?: string; from?: string; to?: string }
 
@@ -197,19 +237,6 @@ export function ledgerForPeriod<T extends LedgerLine & { date: string; month: st
   const creditInr = round2(rows.reduce((a, l) => a + l.creditInr, 0));
   const debitInr = round2(rows.reduce((a, l) => a + l.debitInr, 0));
   return { openingInr, creditInr, debitInr, closingInr: round2(openingInr + creditInr - debitInr), rows };
-}
-
-export interface CsvRow { date: string; type: string; mode: string | null; note: string | null; creditInr: number; debitInr: number; balanceInr: number; enteredBy?: string | null }
-/** Excel-friendly CSV of one person's ledger for a period (a month, a date range or all history). */
-export function ledgerCsv(name: string, period: string, openingInr: number, rows: CsvRow[]): string {
-  const q = (v: unknown) => {
-    const t = v == null ? "" : String(v);
-    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-  };
-  const lines = [["Employee", "Period", "Date", "Entry", "Paid by", "Note", "Credit (earned)", "Debit (paid)", "Running balance", "Entered by"].map(q).join(",")];
-  lines.push([name, period, "", "Opening balance", "", "", "", "", openingInr, ""].map(q).join(","));
-  for (const r of rows) lines.push([name, period, r.date, TYPE_LABEL[r.type as EntryType] ?? r.type, r.mode ?? "", r.note ?? "", r.creditInr || "", r.debitInr || "", r.balanceInr, r.enteredBy ?? ""].map(q).join(","));
-  return lines.join("\r\n");
 }
 
 // ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 import PrintButton from "@/components/print/PrintButton";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { businessDate } from "@/lib/register";
+import { reportHead } from "@/lib/reportFile";
 import { download, excelBlob, type ExportTable } from "@/lib/exporters";
 import { DESKS, deskMeta, expectedFor, gapMessage, gapOf, isGapFlagged, isLow, tankKg, type DeskId, type RowDef, type RowInput } from "@/lib/tallyDesks";
 
@@ -134,7 +135,7 @@ export default function TalliesDesk({ initialDate, initialDesk }: { initialDate?
       ],
       rows: view.filter((r) => r.counted !== null).map((r) => ({ n: r.def.label, g: r.def.group || "", e: r.expected, c: r.counted, d: r.gap, f: r.flag ? "CHECK" : r.low ? "LOW" : "" })),
     };
-    download(`${desk.toLowerCase()}-tally_${date}.xlsx`, await excelBlob([t]));
+    download(`${desk.toLowerCase()}-tally_${date}.xlsx`, await excelBlob([t], await reportHead(t.title, date.split("-").reverse().join("-"))));
   }
 
   const card = (r: (typeof view)[number]) => {

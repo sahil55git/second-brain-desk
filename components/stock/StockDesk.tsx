@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { STOCK_PRODUCTS, computeProductTally, type StockProductComputed } from "@/lib/calculations";
 import { businessDate } from "@/lib/register";
 import { STOCK_KN, csvToTable, isFlagged, parseTallyRows, stockComparisonTotals, stockKg, tallyGap } from "@/lib/stockTally";
+import { reportHead } from "@/lib/reportFile";
 import { download, excelBlob, type ExportTable } from "@/lib/exporters";
 import AiTerminal from "@/components/AiTerminal";
 import TankView from "./TankView";
@@ -189,7 +190,7 @@ export default function StockDesk({ initialDate, initialSession, entryOnly = fal
       ],
       rows: present.map((r) => ({ p: r.p.label, y: r.yesterday, t1: r.t1, t2: r.t2, now: r.now, sale: r.sale, report: r.report, gap: r.gap ?? r.diff })),
     };
-    download(`stock-tally_${date}.xlsx`, await excelBlob([t]));
+    download(`stock-tally_${date}.xlsx`, await excelBlob([t], await reportHead("Stock tally", date.split("-").reverse().join("-"))));
   }
 
   const savedA = api?.sessions.AFTERNOON;

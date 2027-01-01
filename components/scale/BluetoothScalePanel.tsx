@@ -2,6 +2,7 @@
 
 // Live Scales → Bluetooth scale: choose it once, see the live weight, check it against the
 // scale's own display, and see today's saved weights.
+import { saveRowsExcel } from "@/lib/reportFile";
 import { useCallback, useEffect, useState } from "react";
 import { useScale } from "@/components/ScaleProvider";
 import SavedBtScales from "@/components/scale/SavedBtScales";
@@ -86,12 +87,7 @@ export default function BluetoothScalePanel() {
   };
   const csv = () => {
     const rows = [["Date", "Time", "Scale", "Weight kg", "Used for"], ...ticks.map((t) => [date, timeOf(t.settledAt), t.source, t.weightKg.toFixed(3), t.usedBarrelCode ? `${t.usedBarrelCode} ${t.usedPhase || ""}`.trim() : ""])];
-    const blob = new Blob([rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n")], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `weighing-log-${date}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    void saveRowsExcel(`weighing-log-${date}`, rows, "Weighing log", date.split("-").reverse().join("-"));
   };
 
   const s = bt.state;
@@ -237,7 +233,7 @@ export default function BluetoothScalePanel() {
           <strong>Weighing log</strong>
           <input type="date" value={date} max={businessDate(Date.now())} onChange={(e) => e.target.value && setDate(e.target.value)} className="rounded border border-black/20 dark:border-white/20 bg-transparent px-2 py-1" />
           <button className={btn} onClick={() => void loadLog()}>Refresh</button>
-          {!!ticks.length && <button className={btn} onClick={csv}>⬇ CSV</button>}
+          {!!ticks.length && <button className={btn} onClick={csv}>📊 Excel</button>}
           <span className="opacity-70">{ticks.length} weighing(s) · {total.toFixed(3)} kg</span>
         </div>
         {logErr && <p className="mt-1 text-sm text-red-700 dark:text-red-300">{logErr}</p>}

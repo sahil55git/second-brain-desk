@@ -310,7 +310,7 @@ async function report(cmd: Extract<Cmd, { t: "report" }>, who: BotWho, nowMs: nu
     const amt = t.cols.find((c) => c.money)?.key;
     return { text: [`**${WHAT_NAME[cmd.what]} · ${spanName(s)}**`, ...t.rows.slice(0, 12).map((r) => `${String(r[label] ?? "")}${amt ? ` — ${rs(Number(r[amt]) || 0)}` : ""}`)].join("\n"), buttons: [{ label: "📄 PDF", data: `cmd:${cmd.what === "day" ? "report" : cmd.what} ${cmd.span} pdf` }] };
   }
-  const blob = cmd.format === "pdf" ? await pdfBlob(title, `${spanName(s)} - made ${new Date(nowMs).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`, tables) : await excelBlob(tables);
+  const blob = cmd.format === "pdf" ? await pdfBlob(title, `${spanName(s)} - made ${new Date(nowMs).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`, tables) : await excelBlob(tables, { shop: { name: "MAHADEV TRADERS" }, title: title.replace(/^mahadev traders\s*-\s*/i, ""), period: spanName(s), made: new Date(nowMs).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) });
   const ext = cmd.format === "pdf" ? "pdf" : "xlsx";
   return {
     text: `📄 ${WHAT_NAME[cmd.what]} · ${spanName(s)}`,

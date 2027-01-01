@@ -249,6 +249,9 @@ export function salesReport(d: BizData, s: DateSpan) {
     byMode,
     byItem: topN(byItem, 15),
     byParty: topN(byParty, 10),
+    // every item and customer, for the files (the screen shows the biggest ones)
+    allItems: topN(byItem, Infinity),
+    allParties: topN(byParty, Infinity),
     series: seriesFrom(days, perDay),
     rows: [
       ...inv.map((x) => ({ date: x.date, source: "Invoice", ref: x.invoiceNo, party: x.party?.name || "", item: (x.lineItems || []).map((l) => l.name).join("; "), qty: "", mode: x.paymentMode, amount: x.totalInr })),
@@ -302,6 +305,8 @@ export function purchaseReport(d: BizData, s: DateSpan) {
     byMode,
     byItem: topN(byItem, 15),
     bySupplier: topN(bySupplier, 10),
+    allItems: topN(byItem, Infinity),
+    allSuppliers: topN(bySupplier, Infinity),
     series: seriesFrom(days, perDay),
     rows: [
       ...bills.map((x) => ({ date: x.date, source: "Bill", ref: x.billNo, party: x.party?.name || "", item: (x.lineItems || []).map((l) => l.name).join("; "), qty: "", mode: x.paymentMode, amount: x.totalInr })),
@@ -342,6 +347,7 @@ export function expenseReport(d: BizData, s: DateSpan) {
     salary: r2(salary),
     supplierPayments: r2(supplierPayments),
     byCategory: topN(byCategory, 20),
+    allCategories: topN(byCategory, Infinity),
     series: seriesFrom(days, perDay),
     rows: [
       ...ex.map((x) => ({ date: x.date, source: "Expense desk", party: x.party?.name || "", item: x.category, mode: x.paymentMode, amount: x.amountInr })),
@@ -386,6 +392,9 @@ export function jobWorkReport(d: BizData, s: DateSpan, nowMs = Date.now()) {
       ageDays: Math.floor((nowMs - new Date(j.createdAt).getTime()) / 86400000),
     }))
     .sort((a, b) => b.ageDays - a.ageDays);
+  const customers = Object.entries(byCustomer)
+    .map(([key, b]) => ({ key, seedKg: r2(b.qty), count: b.count, settled: r2(b.amount) }))
+    .sort((a, b) => b.seedKg - a.seedKg);
   return {
     intakes: inRange.length,
     seedKg: r2(seedKg),
@@ -400,10 +409,15 @@ export function jobWorkReport(d: BizData, s: DateSpan, nowMs = Date.now()) {
     shopOwes: r2(outstanding.filter((o) => o.cake === "SHOP").reduce((a, o) => a + o.due, 0)),
     customersOwe: r2(outstanding.filter((o) => o.cake === "CUSTOMER").reduce((a, o) => a + o.due, 0)),
     overdue: outstanding.filter((o) => o.ageDays >= JOBWORK_OVERDUE_DAYS).length,
-    byCustomer: Object.entries(byCustomer)
-      .map(([key, b]) => ({ key, seedKg: r2(b.qty), count: b.count, settled: r2(b.amount) }))
-      .sort((a, b) => b.seedKg - a.seedKg)
-      .slice(0, 10),
+    byCustomer: customers.slice(0, 10),
+    allCustomers: customers,
+    intakeRows: inRange
+      .map((j) => ({
+        date: createdDate(j.createdAt), customer: j.customer, seedKg: j.seedKg, cake: j.cakeOwnership === "SHOP" ? "Shop keeps khali" : "Customer takes khali",
+        advance: r2((j.advanceCustomerInr || 0) + (j.advanceAutoInr || 0)), status: j.settled ? "Settled" : "Not settled", settledOn: j.settled && j.settledAt ? createdDate(j.settledAt) : "",
+        amount: j.settled ? r2(j.settlementAmountInr || 0) : 0, mode: j.settled ? String(j.settlementMode || "").toUpperCase() : "",
+      }))
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
     series: seriesFrom(days, perDay),
   };
 }
@@ -842,6 +856,17 @@ export function attentionList(d: BizData, today: string, nowMs = Date.now()): At
   for (const r of u.rows.filter((x) => x.balance > 0).slice(0, 5)) out.push({ id: `ud-${r.name}`, severity: "info", area: "Udhaar", message: `${r.name} owes ₹${r.balance} (last ${r.last})` });
   const order = { critical: 0, caution: 1, info: 2 };
   return out.sort((a, b) => order[a.severity] - order[b.severity]);
+}
+
+/** Totals by one field of report rows ("date", "mode"), for the files. Refund rows are minus, so this adds up to the net total. */
+export function groupRows(rows: Record<string, unknown>[], field: string): { key: string; count: number; amount: number }[] {
+  const m = new Map<string, { count: number; amount: number }>();
+  for (const r of rows) {
+    const k = String(r[field] ?? "") || "—";
+    const g = m.get(k) ?? { count: 0, amount: 0 };
+    m.set(k, { count: g.count + 1, amount: g.amount + (Number(r.amount) || 0) });
+  }
+  return Array.from(m, ([key, g]) => ({ key, count: g.count, amount: r2(g.amount) })).sort((a, b) => (field === "date" ? (a.key < b.key ? 1 : -1) : b.amount - a.amount));
 }
 
 export function toCsvRows(rows: Record<string, unknown>[]): string {

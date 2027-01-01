@@ -2,6 +2,7 @@
 
 // Reports tab of the Bills page: pick the dates once, see the headline numbers, then open any report.
 // Simple on purpose: five big numbers on top, report chips under them, one clean list below, Excel for each.
+import { saveRowsExcel } from "@/lib/reportFile";
 import { useEffect, useMemo, useState } from "react";
 import type { SavedBill } from "@/lib/counterRecords";
 import { cancelledBills, customerWise, dayWise, discountBills, heldBills, hourWise, itemWise, pendingBills, presetRange, staffWise, totals, udhaarDue, type AuditLite, type CancelRow } from "@/lib/billReports";
@@ -38,14 +39,7 @@ const dayText = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en
 const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
 const hourText = (h: number) => `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
 
-function download(name: string, rows: (string | number)[][]) {
-  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
+const ADD_UP = ["Kg", "Discount", "Sales", "Amount", "Due", "Total", "Money due", "Item discount", "Bill discount", "Total discount"];
 
 export default function BillReports({
   bills, k, from, to, today, onRange, returned, modeName, error, dashboard = false, onOpenReport,
@@ -71,7 +65,12 @@ export default function BillReports({
     return r.from === from && r.to === to;
   });
   const range = from === to ? dayText(from) : `${dayText(from)} → ${dayText(to)}`;
-  const file = (n: string) => `counter-${n}_${from}_${to}.csv`;
+  const file = (n: string) => `counter-${n}_${from}_${to}`;
+  const download = (name: string, rows: (string | number)[][]) => {
+    const what = name.replace(/^counter-/, "").replace(/_.*$/, "");
+    // a changed bill and a cancelled bill are not the same money, so that list gets no total
+    void saveRowsExcel(name, rows, `Counter: ${what.replace(/-/g, " ")}`, from === to ? from.split("-").reverse().join("-") : `${from.split("-").reverse().join("-")} to ${to.split("-").reverse().join("-")}`, what === "cancelled" ? [] : ["sales-by-day", "customers", "staff", "busy-hours"].includes(what) ? [...ADD_UP, "Bills"] : ADD_UP);
+  };
 
   // cancelled bills: the owner's activity log (the server only gives it to the owner)
   const [canc, setCanc] = useState<CancelRow[] | null>(null);

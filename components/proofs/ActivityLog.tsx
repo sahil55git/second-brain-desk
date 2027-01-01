@@ -5,6 +5,7 @@
 // range using the range picker above the tabs. Read-only — nothing here edits
 // the log.
 
+import { saveRowsExcel } from "@/lib/reportFile";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { AUDIT_ENTITIES, auditToCsv, type AuditRow } from "@/lib/auditFormat";
 
@@ -74,10 +75,7 @@ export default function ActivityLog({ from, to }: { from: string; to: string }) 
   }, [load]);
 
   function csv() {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["﻿" + auditToCsv(rows)], { type: "text/csv" }));
-    a.download = `activity_log_${from}_to_${to}.csv`;
-    a.click();
+    void saveRowsExcel(`activity_log_${from}_to_${to}`, auditToCsv(rows), "Activity log", `${from.split("-").reverse().join("-")} to ${to.split("-").reverse().join("-")}`);
   }
 
   return (
@@ -105,7 +103,7 @@ export default function ActivityLog({ from, to }: { from: string; to: string }) 
           ))}
         </select>
         <button onClick={csv} disabled={!rows.length}>
-          ⬇️ CSV
+          📊 Excel
         </button>
         {loading && <span className="hub-m">Loading…</span>}
       </div>

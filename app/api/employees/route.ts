@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
 import { businessDate } from "@/lib/register";
-import { isDate, ledgerForPeriod, MAX_DAILY_WAGE_INR, parsePeriod, payTypeOf, round2 } from "@/lib/employeeLedger";
+import { isDate, ledgerForPeriod, MAX_DAILY_WAGE_INR, parsePeriod, payTypeOf, round2, typeTotals } from "@/lib/employeeLedger";
 import { currentMonth, ownerGate, shapeEmployee } from "@/lib/employeeServer";
 
 export const dynamic = "force-dynamic";
@@ -19,13 +19,13 @@ export async function GET(req: NextRequest) {
   const r = await safeDbCall(() =>
     prisma.employee.findMany({
       orderBy: [{ active: "desc" }, { name: "asc" }],
-      include: { entries: { where: { voidedAt: null }, select: { creditInr: true, debitInr: true, month: true, type: true, date: true, days: true } } },
+      include: { entries: { where: { voidedAt: null }, select: { creditInr: true, debitInr: true, month: true, type: true, date: true, days: true, mode: true } } },
     })
   );
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   return NextResponse.json({ month, data: r.data.map((e) => {
     const t = ledgerForPeriod(e.entries, period);
-    return { ...shapeEmployee(e, e.entries, month), period: { openingInr: t.openingInr, creditInr: t.creditInr, debitInr: t.debitInr, closingInr: t.closingInr } };
+    return { ...shapeEmployee(e, e.entries, month), period: { openingInr: t.openingInr, creditInr: t.creditInr, debitInr: t.debitInr, closingInr: t.closingInr, totals: typeTotals(t.rows) } };
   }) });
 }
 

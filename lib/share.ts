@@ -63,7 +63,7 @@ export function shareMessage(title: string, body: string, url?: string, max = 35
 }
 
 /** File name for a shared file: "Sales list 31-10-2026.csv" → "Sales-list-31-10-2026.csv". */
-export function shareFileName(title: string, ext: "csv" | "png"): string {
+export function shareFileName(title: string, ext: "csv" | "png" | "pdf" | "xlsx"): string {
   const base = title.replace(/[^A-Za-z0-9ಀ-೿ _-]+/g, " ").trim().replace(/\s+/g, "-").slice(0, 60) || "report";
   return `${base}.${ext}`;
 }

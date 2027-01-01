@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENTRY_GROUPS, ENTRY_TYPES, daysText, balanceOf, earnedForDays, ledgerCsv, ledgerForPeriod, monthsBetween, parsePeriod, periodLabel, periodQuery, payrollNet, payrollSettle, recentMonths, validateEntry, validateReason, withRunning } from "../employeeLedger";
+import { ENTRY_GROUPS, ENTRY_TYPES, daysText, balanceOf, earnedForDays, ledgerForPeriod, monthsBetween, parsePeriod, periodLabel, periodQuery, payrollNet, payrollSettle, recentMonths, validateEntry, validateReason, withRunning } from "../employeeLedger";
 
 describe("employee ledger rules", () => {
   it("balance = earned − paid; negative is an advance", () => {
@@ -38,10 +38,6 @@ describe("employee ledger rules", () => {
   });
   it("recent months run back across a year end", () => {
     expect(recentMonths("2026-02", 3)).toEqual(["2026-02", "2026-01", "2025-12"]);
-  });
-  it("csv escapes commas and quotes", () => {
-    const c = ledgerCsv("Ram", "2026-10", 0, [{ date: "2026-10-05", type: "ADV", mode: "CASH", note: 'Diwali, "advance"', creditInr: 0, debitInr: 2000, balanceInr: -2000 }]);
-    expect(c).toContain('"Diwali, ""advance"""');
   });
   it("half days count: 15½ days is half a day more than 15", () => {
     expect(earnedForDays(15000, 15.5)).toBe(7750);

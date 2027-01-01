@@ -1,5 +1,6 @@
 "use client";
 
+import { saveRowsExcel } from "@/lib/reportFile";
 import ShareButton from "@/components/share/ShareButton";
 import React, { useMemo, useState } from "react";
 import type { JobWorkIntakeDTO, DailyClosingDTO, MfgBatchDTO } from "@/lib/types";
@@ -59,15 +60,7 @@ export default function ReportsDesk({
 
   function downloadCsv() {
     const csv = buildReportCsv(data, range);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `second-brain-desk-${range}-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    void saveRowsExcel(`second-brain-desk-${range}-${new Date().toISOString().slice(0, 10)}`, csv, "Business report", `This ${range}`.replace("This today", "Today"));
   }
 
   // --- AI: ask-anything ---
@@ -199,7 +192,7 @@ export default function ReportsDesk({
           ))}
           <div className="flex-1" />
           <button onClick={downloadCsv} className="rounded border border-black/20 dark:border-white/20 px-3 py-1.5 text-sm font-medium">
-            Download CSV
+            Download Excel
           </button>
           <button onClick={() => window.print()} className="rounded border border-black/20 dark:border-white/20 px-3 py-1.5 text-sm font-medium">
             Print / Save PDF

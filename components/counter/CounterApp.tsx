@@ -5,6 +5,7 @@
 // Each bill is ONE register SALE with its lines (lib/counterBill.ts) through /api/register, so cash,
 // udhaar, stock and Daily Closing need nothing new. Bills get plain numbers 1, 2, 3 … from the server.
 // Item keys, PLU numbers, Kannada names and staff locks are shared by every device (setting "counter").
+import { saveRowsExcel } from "@/lib/reportFile";
 import { useSession } from "next-auth/react";
 import CounterSync from "./CounterSync";
 import { submitBill } from "@/lib/counterOutbox";
@@ -1057,12 +1058,9 @@ export default function CounterApp() {
         b.by || "",
       ]);
     }
-    const csv = out.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
-    a.download = `counter-bills_${bFrom || date}_${bTo || bFrom || date}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const d1 = bFrom || date;
+    const d2 = bTo || bFrom || date;
+    void saveRowsExcel(`counter-bills_${d1}_${d2}`, out, "Counter bills", d1 === d2 ? d1.split("-").reverse().join("-") : `${d1.split("-").reverse().join("-")} to ${d2.split("-").reverse().join("-")}`, ["Kg", "Total"]);
   };
 
   // ---- owner set-up: items and staff locks
