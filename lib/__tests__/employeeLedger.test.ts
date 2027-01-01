@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENTRY_GROUPS, ENTRY_TYPES, daysText, balanceOf, earnedForDays, ledgerCsv, payrollNet, payrollSettle, recentMonths, validateEntry, validateReason, withRunning } from "../employeeLedger";
+import { ENTRY_GROUPS, ENTRY_TYPES, daysText, balanceOf, earnedForDays, ledgerCsv, ledgerForPeriod, monthsBetween, parsePeriod, periodLabel, periodQuery, payrollNet, payrollSettle, recentMonths, validateEntry, validateReason, withRunning } from "../employeeLedger";
 
 describe("employee ledger rules", () => {
   it("balance = earned − paid; negative is an advance", () => {
@@ -71,5 +71,35 @@ describe("employee ledger rules", () => {
     expect(daysText(0)).toBe("0 days");
     expect(daysText(0.5)).toBe("½ day");
     expect(daysText(2.5)).toBe("2½ days");
+  });
+});
+
+describe("ledger period", () => {
+  const L = (date: string, creditInr: number, debitInr: number, month = date.slice(0, 7)) => ({ date, month, creditInr, debitInr });
+  const lines = [L("2026-11-05", 0, 5000), L("2026-11-30", 22000, 0), L("2027-01-01", 0, 3000)];
+  const get = (o: Record<string, string>) => (k: string) => o[k] ?? null;
+  it("lists the months with no entries too", () => {
+    expect(monthsBetween("2026-11", "2027-01")).toEqual(["2027-01", "2026-12", "2026-11"]);
+    expect(monthsBetween("2027-01", "2027-01")).toEqual(["2027-01"]);
+  });
+  it("nothing chosen = all history from zero", () => {
+    expect(ledgerForPeriod(lines, {})).toMatchObject({ openingInr: 0, creditInr: 22000, debitInr: 8000, closingInr: 14000 });
+    expect(periodQuery({})).toBe("");
+    expect(periodLabel({})).toBe("All history");
+  });
+  it("an empty month carries the balance through", () => {
+    expect(ledgerForPeriod(lines, { month: "2026-12" })).toEqual({ openingInr: 17000, creditInr: 0, debitInr: 0, closingInr: 17000, rows: [] });
+  });
+  it("custom dates include both ends and bring the earlier balance in", () => {
+    const r = ledgerForPeriod(lines, { from: "2026-11-30", to: "2027-01-01" });
+    expect(r.openingInr).toBe(-5000);
+    expect(r.rows.map((x) => x.balanceInr)).toEqual([17000, 14000]);
+    expect(ledgerForPeriod(lines, { to: "2026-11-30" }).closingInr).toBe(17000);
+  });
+  it("checks the dates", () => {
+    expect(parsePeriod(get({}))).toEqual({ ok: true, period: {} });
+    expect(parsePeriod(get({ from: "2026-11-01", to: "2026-12-31" }))).toEqual({ ok: true, period: { from: "2026-11-01", to: "2026-12-31" } });
+    expect(parsePeriod(get({ from: "2027-01-01", to: "2026-12-31" })).ok).toBe(false);
+    expect(parsePeriod(get({ month: "2026-13" })).ok).toBe(false);
   });
 });

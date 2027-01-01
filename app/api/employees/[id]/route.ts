@@ -1,8 +1,8 @@
-// One employee: ledger for a month with opening balance and history (GET), edit details (PATCH). Owner-only.
+// One employee: ledger for a month, a date range or all history (the default) with opening balance and history (GET), edit details (PATCH). Owner-only.
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
-import { balanceOf, isMonth, MAX_DAILY_WAGE_INR, payTypeOf, round2, withRunning } from "@/lib/employeeLedger";
+import { ledgerForPeriod, MAX_DAILY_WAGE_INR, monthsBetween, parsePeriod, payTypeOf, round2 } from "@/lib/employeeLedger";
 import { ENTRY_SELECT, currentMonth, ownerGate, shapeEmployee } from "@/lib/employeeServer";
 
 export const dynamic = "force-dynamic";
@@ -11,8 +11,10 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   const user = await getUser(req);
   const blocked = ownerGate(user);
   if (blocked) return blocked;
-  const m = req.nextUrl.searchParams.get("month");
-  const month = isMonth(m) ? m : currentMonth();
+  const parsed = parsePeriod((k) => req.nextUrl.searchParams.get(k));
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const { period } = parsed;
+  const month = period.month ?? currentMonth();
   const r = await safeDbCall(async () => {
     const e = await prisma.employee.findUnique({ where: { id: params.id } });
     if (!e) return null;
@@ -23,20 +25,18 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
   if (!r.data) return NextResponse.json({ error: "Employee not found." }, { status: 404 });
   const { e, live, events } = r.data;
-  const before = live.filter((l) => l.month < month);
-  const opening = balanceOf(before);
-  const rows = withRunning(live.filter((l) => l.month === month), opening);
-  const credit = round2(rows.reduce((a, l) => a + l.creditInr, 0));
-  const debit = round2(rows.reduce((a, l) => a + l.debitInr, 0));
+  const { openingInr, creditInr, debitInr, closingInr, rows } = ledgerForPeriod(live, period);
+  // every month from joining (or an earlier entry) to now, so a month with no entries is still listed
+  const known = [currentMonth(), e.joinDate.slice(0, 7), ...live.map((l) => l.month)].sort();
   return NextResponse.json({
-    month,
+    period,
     employee: shapeEmployee(e, live, month),
-    openingInr: opening,
-    creditInr: credit,
-    debitInr: debit,
-    closingInr: round2(opening + credit - debit),
+    openingInr,
+    creditInr,
+    debitInr,
+    closingInr,
     rows,
-    months: Array.from(new Set([currentMonth(), ...live.map((l) => l.month)])).sort().reverse(),
+    months: monthsBetween(known[0], known[known.length - 1]),
     events: events.map((x) => ({ id: x.id, action: x.action, by: x.by, at: x.at, entryId: x.entryId, detail: x.detail })),
   });
 }

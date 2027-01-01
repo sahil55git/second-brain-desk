@@ -340,8 +340,13 @@ button.bd-chip { cursor: pointer; padding: 6px 12px; font-size: 13px; }
 .bd-mi.red { color: #ff8a7a; }
 .bd-mi.off { opacity: .38; cursor: not-allowed; }
 .bd-dots { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--bd-line); background: var(--bd-card); color: inherit; font-weight: 800; font-size: 16px; cursor: pointer; padding: 0; }
-.bd-modalback { position: fixed; inset: 0; z-index: 9000; background: rgba(0,0,0,.55); display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; }
-.bd-modal { background: var(--bd-card); border: 1px solid var(--bd-line); border-radius: 16px; padding: 18px; width: min(440px, 92vw); display: grid; gap: 10px; text-align: left; }
+.bd-modalback { position: fixed; inset: 0; z-index: 9000; box-sizing: border-box; background: rgba(0,0,0,.55); display: flex; align-items: flex-start; justify-content: center; padding: min(12vh, 90px) 0 16px; }
+/* Never taller than the screen: the fields scroll and the last row (Cancel / Save) stays in view.
+   A flex column, not a grid: a grid item can only stick inside its own row. */
+.bd-modal { background: var(--bd-card); border: 1px solid var(--bd-line); border-radius: 16px; padding: 18px; box-sizing: border-box; width: min(440px, 92vw); max-height: 100%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.bd-modal > * { flex-shrink: 0; }
+.bd-modal > .bd-row:last-child { position: sticky; bottom: -18px; z-index: 1; margin: 0 -18px -18px; padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(var(--bd-card), var(--bd-card)), var(--background, #fff); border-top: 1px solid var(--bd-line); }
+.bd-modal > .bd-row:last-child .bd-btn { min-height: 48px; flex: 1; justify-content: center; }
 .bd-modal label { display: grid; gap: 4px; font-weight: 800; font-size: 13px; }
 .bd-modal h3 { margin: 0; }
 .bd-btn.danger { background: #a33a2a; border-color: #a33a2a; color: #fff; }
@@ -683,6 +688,9 @@ button.bd-chip { cursor: pointer; padding: 6px 12px; font-size: 13px; }
 .emp-pick > .bd-btn, .emp-pick > button { padding: 10px 8px; white-space: nowrap; }
 .emp-ledger h2 { font-size: 20px; }
 .emp-h { margin: 14px 0 6px !important; font-size: 15px !important; }
+.emp-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.emp-dates label { display: grid; gap: 4px; font-weight: 800; font-size: 13px; min-width: 0; }
+.emp-dates input { width: 100%; min-width: 0; box-sizing: border-box; }
 .emp-box { border: 1px solid var(--bd-line); border-radius: 12px; padding: 2px 12px; margin: 6px 0; }
 .emp-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--bd-line); font-size: 14px; }
 .emp-line:last-child { border-bottom: none; }

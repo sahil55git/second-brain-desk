@@ -146,16 +146,69 @@ export function recentMonths(current: string, n = 12): string[] {
   });
 }
 
+/** Every month from `first` to `last` ("YYYY-MM"), newest first, including months with no entries. */
+export function monthsBetween(first: string, last: string): string[] {
+  const n = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1;
+  const count = Math.min(600, Math.max(1, n(last) - n(first) + 1));
+  return recentMonths(last, count);
+}
+
+/** What a ledger or report covers: one month, a date range (either end may be open), or nothing set = all history. */
+export interface Period { month?: string; from?: string; to?: string }
+
+export function parsePeriod(get: (key: string) => string | null): { ok: true; period: Period } | { ok: false; error: string } {
+  const month = get("month");
+  const from = get("from");
+  const to = get("to");
+  if (month) return isMonth(month) ? { ok: true, period: { month } } : { ok: false, error: "That month is not valid." };
+  if ((from && !isDate(from)) || (to && !isDate(to))) return { ok: false, error: "That date is not valid." };
+  if (from && to && from > to) return { ok: false, error: "The from date is after the to date." };
+  return { ok: true, period: { ...(from ? { from } : {}), ...(to ? { to } : {}) } };
+}
+
+/** "?month=…", "?from=…&to=…" or "" for all history. */
+export function periodQuery(p: Period): string {
+  const q = new URLSearchParams();
+  if (p.month) q.set("month", p.month);
+  else {
+    if (p.from) q.set("from", p.from);
+    if (p.to) q.set("to", p.to);
+  }
+  const t = q.toString();
+  return t ? `?${t}` : "";
+}
+
+export function periodLabel(p: Period): string {
+  const dmy = (d: string) => d.split("-").reverse().join("-");
+  if (p.month) return monthLabel(p.month);
+  if (p.from && p.to) return p.from === p.to ? dmy(p.from) : `${dmy(p.from)} to ${dmy(p.to)}`;
+  if (p.from) return `From ${dmy(p.from)}`;
+  if (p.to) return `Up to ${dmy(p.to)}`;
+  return "All history";
+}
+
+/** The lines inside the period with a running balance; everything earlier goes into the opening balance.
+ *  A month uses the month the entry belongs to; a date range uses the entry's own date. Lines must come in date order. */
+export function ledgerForPeriod<T extends LedgerLine & { date: string; month: string }>(lines: T[], p: Period) {
+  const before = (l: T) => (p.month ? l.month < p.month : !!p.from && l.date < p.from);
+  const inside = (l: T) => (p.month ? l.month === p.month : (!p.from || l.date >= p.from) && (!p.to || l.date <= p.to));
+  const openingInr = balanceOf(lines.filter(before));
+  const rows = withRunning(lines.filter(inside), openingInr);
+  const creditInr = round2(rows.reduce((a, l) => a + l.creditInr, 0));
+  const debitInr = round2(rows.reduce((a, l) => a + l.debitInr, 0));
+  return { openingInr, creditInr, debitInr, closingInr: round2(openingInr + creditInr - debitInr), rows };
+}
+
 export interface CsvRow { date: string; type: string; mode: string | null; note: string | null; creditInr: number; debitInr: number; balanceInr: number; enteredBy?: string | null }
-/** Excel-friendly CSV of one person's ledger for a month. */
-export function ledgerCsv(name: string, month: string, openingInr: number, rows: CsvRow[]): string {
+/** Excel-friendly CSV of one person's ledger for a period (a month, a date range or all history). */
+export function ledgerCsv(name: string, period: string, openingInr: number, rows: CsvRow[]): string {
   const q = (v: unknown) => {
     const t = v == null ? "" : String(v);
     return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
-  const lines = [["Employee", "Month", "Date", "Entry", "Paid by", "Note", "Credit (earned)", "Debit (paid)", "Running balance", "Entered by"].map(q).join(",")];
-  lines.push([name, month, "", "Opening balance", "", "", "", "", openingInr, ""].map(q).join(","));
-  for (const r of rows) lines.push([name, month, r.date, TYPE_LABEL[r.type as EntryType] ?? r.type, r.mode ?? "", r.note ?? "", r.creditInr || "", r.debitInr || "", r.balanceInr, r.enteredBy ?? ""].map(q).join(","));
+  const lines = [["Employee", "Period", "Date", "Entry", "Paid by", "Note", "Credit (earned)", "Debit (paid)", "Running balance", "Entered by"].map(q).join(",")];
+  lines.push([name, period, "", "Opening balance", "", "", "", "", openingInr, ""].map(q).join(","));
+  for (const r of rows) lines.push([name, period, r.date, TYPE_LABEL[r.type as EntryType] ?? r.type, r.mode ?? "", r.note ?? "", r.creditInr || "", r.debitInr || "", r.balanceInr, r.enteredBy ?? ""].map(q).join(","));
   return lines.join("\r\n");
 }
 
