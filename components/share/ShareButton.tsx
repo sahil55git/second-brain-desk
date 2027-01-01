@@ -6,7 +6,10 @@
 // `text` gives the message directly instead.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { shareFileName, shareLink, shareMessage, tableCsv, tableText, type ShareTarget } from "@/lib/share";
+import { excelBlob } from "@/lib/exporters";
+import { makeTablesPdf, reportHead, shareOrSave } from "@/lib/reportFile";
+import { rowsToTables } from "@/lib/rowsTable";
+import { shareFileName, shareLink, shareMessage, tableText, type ShareTarget } from "@/lib/share";
 import "./share.css";
 
 const JUNK = "button, select, input, textarea, script, style, svg, canvas, iframe, .pa-hide, .bd-noprint, .sh-btn, [aria-hidden='true'], [hidden]";
@@ -155,6 +158,12 @@ export default function ShareButton({
     }
   };
 
+  const told = (how: "shared" | "saved" | "cancelled", what: string) => {
+    if (how === "saved") flash(`${what} saved to Downloads.`);
+    if (how === "shared") flash("Shared ✓");
+    setOpen(false);
+  };
+
   const toggle = () => {
     const r = btn.current?.getBoundingClientRect();
     if (r) {
@@ -191,8 +200,13 @@ export default function ShareButton({
         </button>
       )}
       {area && (
-        <button role="menuitem" className="sh-i" disabled={busy} onClick={() => run(async () => { const rows = table(); if (!rows) throw new Error("There is no table here to make an Excel file from. Try As a picture."); const how = await shareFile(new Blob([tableCsv(rows)], { type: "text/csv" }), shareFileName(name(), "csv"), name()); flash(how === "saved" ? "Excel file saved to Downloads." : "Shared ✓"); setOpen(false); })}>
-          📊 <span>As Excel (CSV) <small>the table, opens in Excel / Sheets</small></span>
+        <button role="menuitem" className="sh-i" disabled={busy} onClick={() => run(async () => { const rows = table(); if (!rows) throw new Error("There is no table here to make a PDF from. Try As a picture."); const how = await shareOrSave(await makeTablesPdf(rowsToTables(rows, name()), name(), `As on ${new Date().toLocaleDateString("en-GB").replace(/\//g, "-")}`), shareFileName(name(), "pdf"), name()); told(how, "PDF"); })}>
+          📄 <span>As PDF <small>A4, with the shop&apos;s heading</small></span>
+        </button>
+      )}
+      {area && (
+        <button role="menuitem" className="sh-i" disabled={busy} onClick={() => run(async () => { const rows = table(); if (!rows) throw new Error("There is no table here to make an Excel file from. Try As a picture."); const how = await shareOrSave(await excelBlob(rowsToTables(rows, name()), await reportHead(name(), `As on ${new Date().toLocaleDateString("en-GB").replace(/\//g, "-")}`)), shareFileName(name(), "xlsx"), name()); told(how, "Excel file"); })}>
+          📊 <span>As Excel <small>proper workbook with headings</small></span>
         </button>
       )}
       <button role="menuitem" className="sh-i" onClick={() => run(async () => { const v = src(); await navigator.clipboard.writeText(shareMessage(v.title, v.text, link(), 20000)); flash("Copied. Paste it anywhere."); setOpen(false); })}>

@@ -1,10 +1,11 @@
 "use client";
 
 // The board: every barrel the shop owns, where it is, what is in it, and what needs attention.
+import { saveRowsExcel } from "@/lib/reportFile";
 import { useMemo, useState } from "react";
 import { LOCATION_LABEL, fleetCsv, type FleetFlag, type FleetRowForCsv, type Location } from "@/lib/barrelFleet";
 import { L, kg, when } from "@/components/barrels/shared";
-import { STATUS_CHIP, downloadText, type FBarrel, type FleetList } from "@/components/barrels/fleet/types";
+import { STATUS_CHIP, type FBarrel, type FleetList } from "@/components/barrels/fleet/types";
 
 type Filter = "all" | "shop" | "away" | "full" | "empty" | "attention";
 const FILTERS: { id: Filter; label: string }[] = [
@@ -54,7 +55,7 @@ export default function FleetBoard({ list, loading, open, goSetup }: { list: Fle
       </div>
     );
 
-  const csv = () => downloadText(`barrel-fleet-${new Date().toISOString().slice(0, 10)}.csv`, fleetCsv(list.data as unknown as FleetRowForCsv[], Date.now()));
+  const csv = () => void saveRowsExcel(`barrel-fleet-${new Date().toISOString().slice(0, 10)}`, fleetCsv(list.data as unknown as FleetRowForCsv[], Date.now()), "Barrel fleet");
 
   return (
     <>
@@ -76,7 +77,7 @@ export default function FleetBoard({ list, loading, open, goSetup }: { list: Fle
       <div className="bd-row bd-noprint">
         <a className="bd-btn" href="/barrels/fleet/print?register=1" target="_blank" rel="noreferrer">🖨️ Print fleet report</a>
         <a className="bd-btn" href="/barrels/fleet/labels?codes=all" target="_blank" rel="noreferrer">🏷️ Print all labels</a>
-        <button className="bd-btn" onClick={csv}>⬇️ Excel (CSV)</button>
+        <button className="bd-btn" onClick={csv}>📊 Excel</button>
       </div>
 
       {!rows.length && <div className="bd-card bd-empty">No barrel matches.</div>}

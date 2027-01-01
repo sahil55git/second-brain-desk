@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, safeDbCall } from "@/lib/db";
 import { getUser } from "@/lib/registerServer";
-import { ledgerForPeriod, MAX_DAILY_WAGE_INR, monthsBetween, parsePeriod, payTypeOf, round2 } from "@/lib/employeeLedger";
+import { ledgerForPeriod, MAX_DAILY_WAGE_INR, monthsBetween, parsePeriod, payTypeOf, round2, unpostedSalaryMonths } from "@/lib/employeeLedger";
 import { ENTRY_SELECT, currentMonth, ownerGate, shapeEmployee } from "@/lib/employeeServer";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     const e = await prisma.employee.findUnique({ where: { id: params.id } });
     if (!e) return null;
     const live = await prisma.employeeEntry.findMany({ where: { employeeId: e.id, voidedAt: null }, orderBy: [{ date: "asc" }, { createdAt: "asc" }], select: { ...ENTRY_SELECT } });
-    const events = await prisma.employeeEvent.findMany({ where: { employeeId: e.id }, orderBy: { at: "desc" }, take: 100 });
+    const events = await prisma.employeeEvent.findMany({ where: { employeeId: e.id }, orderBy: { at: "desc" }, take: 500 });
     return { e, live, events };
   });
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 503 });
@@ -36,6 +36,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     debitInr,
     closingInr,
     rows,
+    unpostedMonths: payTypeOf(e.payType) === "MONTHLY" ? unpostedSalaryMonths(e.joinDate.slice(0, 7), live, currentMonth()) : [],
     months: monthsBetween(known[0], known[known.length - 1]),
     events: events.map((x) => ({ id: x.id, action: x.action, by: x.by, at: x.at, entryId: x.entryId, detail: x.detail })),
   });

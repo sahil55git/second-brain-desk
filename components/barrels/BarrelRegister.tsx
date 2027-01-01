@@ -4,6 +4,7 @@
 // barrel), tare (empty barrel), net oil, with date and time of each weighing.
 // Filter by what is waiting, by supplier / lot / vehicle / code, or by date; print it
 // or download it for Excel.
+import { saveRowsExcel } from "@/lib/reportFile";
 import ShareButton from "@/components/share/ShareButton";
 import { useCallback, useEffect, useState } from "react";
 import { registerCsv, type RegisterRow, type RegisterTotals } from "@/lib/barrels";
@@ -71,12 +72,7 @@ export default function BarrelRegister({ initialStatus = "all", open }: { initia
   }, [load, q]);
 
   const download = () => {
-    const blob = new Blob([registerCsv(rows, isOwner)], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `barrel-register-${today}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    void saveRowsExcel(`barrel-register-${today}`, registerCsv(rows, isOwner), "Barrel register");
   };
 
   return (
@@ -110,7 +106,7 @@ export default function BarrelRegister({ initialStatus = "all", open }: { initia
         )}
         <div className="bd-row">
           <button className="bd-btn" onClick={() => window.print()} disabled={!rows.length}>🖨️ Print</button>
-          <button className="bd-btn" onClick={download} disabled={!rows.length}>⬇️ Excel (CSV)</button>
+          <button className="bd-btn" onClick={download} disabled={!rows.length}>📊 Excel</button>
           <ShareButton area=".bd-wrap .bd-tablewrap" className="bd-btn" title="Barrel register" />
         </div>
       </div>

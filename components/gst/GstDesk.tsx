@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { loadMonth } from "@/lib/gstMonthServer";
 import type { GstSettings } from "@/lib/gstServer";
 import { download, excelBlob } from "@/lib/exporters";
+import { reportHead } from "@/lib/reportFile";
 import { gstWorkbook } from "@/lib/gstExport";
 import { daySummary, gstr1Json, SERIES_INFO, SERIES_KEYS, STATE_CODES, stateLabel, type DocLine, type Heads, type RateRow } from "@/lib/gstDesk";
 import { businessDate } from "@/lib/register";
@@ -203,7 +204,7 @@ function DayTab({ m, onPeriod, onDayEnd }: { m: Month; onPeriod: (p: string) => 
       { title: "Series", cols: [{ key: "series", label: "Series" }, { key: "from", label: "From" }, { key: "to", label: "To" }, { key: "count", label: "Issued", num: true, sum: true }, { key: "cancelled", label: "Cancelled", num: true, sum: true }, { key: "net", label: "Net", num: true, sum: true }, { key: "total", label: "Amount", num: true, money: true, sum: true }], rows: s.series },
       { title: "By rate", cols: [{ key: "kind", label: "B2B / B2C" }, { key: "pct", label: "GST %", num: true }, { key: "taxable", label: "Taxable", num: true, money: true, sum: true }, { key: "igst", label: "IGST", num: true, money: true, sum: true }, { key: "cgst", label: "CGST", num: true, money: true, sum: true }, { key: "sgst", label: "SGST", num: true, money: true, sum: true }, { key: "total", label: "Total", num: true, money: true, sum: true }], rows: s.byRate },
       { title: "By HSN", cols: [{ key: "hsn", label: "HSN" }, { key: "desc", label: "Item" }, { key: "uqc", label: "UQC" }, { key: "qty", label: "Qty", num: true, sum: true }, { key: "pct", label: "GST %", num: true }, { key: "taxable", label: "Taxable", num: true, money: true, sum: true }, { key: "tax", label: "Tax", num: true, money: true, sum: true }], rows: s.byHsn },
-    ]));
+    ], await reportHead("GST day summary", date.split("-").reverse().join("-"))));
   }
   return (
     <div className="gd-sec gd-dayprint">

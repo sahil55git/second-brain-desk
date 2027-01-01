@@ -6,3 +6,5 @@ All are licensed under the SIL Open Font License 1.1 (https://openfontlicense.or
   Oswald                      (c) The Oswald Project Authors
   Noto Sans Kannada           (c) Google LLC
   Noto Sans Devanagari        (c) Google LLC
+
+inter-pdf-400.ttf and inter-pdf-700.ttf: Inter (same licence), cut down to Latin letters, digits and ₹ for the PDF statements.

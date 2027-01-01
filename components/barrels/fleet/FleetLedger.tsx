@@ -2,11 +2,12 @@
 
 // The ledger: every weighing and movement of the shop's barrels, newest first. Filter by barrel,
 // customer / supplier, what happened and dates; print it or take it to Excel.
+import { saveRowsExcel } from "@/lib/reportFile";
 import ShareButton from "@/components/share/ShareButton";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ACTION_LABEL, LOCATION_LABEL, PURPOSE_LABEL, eventFlags, ledgerCsv, type FleetAction, type Location, type Purpose } from "@/lib/barrelFleet";
 import { api, kg, whenFull } from "@/components/barrels/shared";
-import { downloadText, type FBarrel, type FEvent } from "@/components/barrels/fleet/types";
+import { type FBarrel, type FEvent } from "@/components/barrels/fleet/types";
 
 export function describe(e: FEvent): string {
   const d = (e.detail ?? {}) as Record<string, unknown>;
@@ -66,7 +67,7 @@ export default function FleetLedger({ barrels, presetCode }: { barrels: FBarrel[
     return { n: out.length, kg: Math.round(out.reduce((s, r) => s + (r.netKg ?? 0), 0) * 10) / 10 };
   }, [rows]);
 
-  const csv = () => rows && downloadText(`barrel-ledger-${new Date().toISOString().slice(0, 10)}.csv`, ledgerCsv(rows));
+  const csv = () => { if (rows) void saveRowsExcel(`barrel-ledger-${new Date().toISOString().slice(0, 10)}`, ledgerCsv(rows), "Barrel movement ledger"); };
 
   return (
     <div className="bd-card">
@@ -104,7 +105,7 @@ export default function FleetLedger({ barrels, presetCode }: { barrels: FBarrel[
       </div>
       <div className="bd-row bd-noprint">
         <button className="bd-btn" onClick={() => window.print()} disabled={!rows?.length}>🖨️ Print</button>
-        <button className="bd-btn" onClick={csv} disabled={!rows?.length}>⬇️ Excel (CSV)</button>
+        <button className="bd-btn" onClick={csv} disabled={!rows?.length}>📊 Excel</button>
         <ShareButton area=".bd-wrap .bd-tablewrap" className="bd-btn" title="Barrel ledger" />
         <span className="bd-m small">{rows ? `${rows.length} row(s)` : ""}{truncated ? " · showing the newest 500, narrow the dates to see older ones" : ""}</span>
       </div>

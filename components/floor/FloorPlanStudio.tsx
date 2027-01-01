@@ -5,6 +5,7 @@
 // Saved for the owner as OpsRecord "floor_layout"; staff can look but not change it. Live: stacks
 // linked to a Seed godown stack and tanks linked to a stock-ledger row follow the app every 20 s.
 // Pure logic and tests: lib/floorPlan.ts.
+import { saveRowsExcel } from "@/lib/reportFile";
 import { Component, createRef, type CSSProperties, type PointerEvent as RPE } from "react";
 import FloorReview from "./FloorReview";
 import { useSession } from "next-auth/react";
@@ -186,12 +187,7 @@ class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
     this.setState((s) => ({ count: s.count?.id === id ? null : s.count, counts: s.counts.filter((x) => x.id !== id) }));
   }
   downloadCsv(c: CountRec) {
-    const blob = new Blob([countCsv(c.data, c.status)], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `stock-count-${c.data.place.replace(/[^\w]+/g, "-")}-${c.date}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    void saveRowsExcel(`stock-count-${c.data.place}-${c.date}`, countCsv(c.data, c.status), `Stock count, ${c.data.place}`, c.date.split("-").reverse().join("-"));
   }
   printCount(c: CountRec) {
     const sum = countSummary(c.data.lines);
@@ -772,7 +768,7 @@ class StudioScreen extends Component<{ isOwner: boolean; me: string }, S> {
               <div className="fp-row" style={{ flexWrap: "wrap", justifyContent: "space-between" }}>
                 <b>{sel.data.place} · {sel.date} · {st(sel.status)}</b>
                 <span className="fp-row">
-                  <button className="fp-b xs" onClick={() => this.downloadCsv(sel)}>⬇ CSV</button>
+                  <button className="fp-b xs" onClick={() => this.downloadCsv(sel)}>📊 Excel</button>
                   <button className="fp-b xs" onClick={() => this.printCount(sel)}>🖨 Print / PDF</button>
                   {sel.status !== "approved" && <button className="fp-b xs" onClick={() => this.setState({ count: sel, cur: sel.data.placeId, report: false, cSel: null })}>Open count</button>}
                   {owner && sel.status !== "approved" && <button className="fp-b xs red" onClick={() => void this.deleteCount(sel.id)}>Delete</button>}

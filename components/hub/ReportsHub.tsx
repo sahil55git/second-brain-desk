@@ -18,7 +18,7 @@ import {
   purchaseReport,
   salesReport,
   stockReport,
-  toCsvRows,
+  groupRows,
   udhaarReport,
   type BizData,
   type DateSpan,
@@ -26,7 +26,8 @@ import {
 import LossReview from "./LossReview";
 import { businessDate } from "@/lib/register";
 import { stockTallyReport } from "@/lib/bizReports";
-import { blobToBase64, download as downloadBlob, excelBlob, nativeShare, pdfBlob, shareLink, type ExportTable } from "@/lib/exporters";
+import { blobToBase64, download as downloadBlob, excelBlob, nativeShare, shareLink, type ExportTable } from "@/lib/exporters";
+import { makeTablesPdf, reportHead, saveExcel } from "@/lib/reportFile";
 import { CASH_GAP_THRESHOLD_INR } from "@/lib/calculations";
 import OwnerPulse from "./OwnerPulse";
 import { JOBWORK_OVERDUE_DAYS } from "@/lib/reports";
@@ -186,20 +187,9 @@ function Card({ title, right, children, id }: { title: React.ReactNode; right?: 
   );
 }
 
-function download(name: string, text: string) {
-  const blob = new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-const CsvBtn = ({ name, rows }: { name: string; rows: Record<string, unknown>[] }) => (
-  <button className="hub-btn" disabled={!rows.length} onClick={() => download(name, toCsvRows(rows))}>
-    ⬇ CSV
+const XlsBtn = ({ off, onClick }: { off: boolean; onClick: () => void }) => (
+  <button className="hub-btn" disabled={off} onClick={onClick}>
+    📊 Excel
   </button>
 );
 const money = (v: unknown) => rs(v as number);
@@ -339,6 +329,8 @@ export default function ReportsHub() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, span.from, span.to, t]);
 
+  const periodOf = (d: string) => d.split("-").reverse().join("-");
+  const periodText = span.from === span.to ? periodOf(span.from) : `${periodOf(span.from)} to ${periodOf(span.to)}`;
   const label = `${span.from}${span.to !== span.from ? ` → ${span.to}` : ""}`;
 
   // ------------------------- exports & sharing ---------------------------
@@ -361,6 +353,12 @@ export default function ReportsHub() {
   const T = (key: string, label: string) => ({ key, label });
   const tabLabel = TABS.find((x) => x.key === tab)?.label || "Report";
 
+  const sumTable = (rows: [string, number][]): ExportTable => ({ title: "Summary", cols: [T("k", "Measure"), M("v", "Amount", false)], rows: rows.map(([k, v]) => ({ k, v })) });
+  const MODE: Record<string, string> = { CASH: "Cash", UPI: "UPI", CREDIT: "Udhaar", BANK: "Bank", PENDING: "Pending" };
+  const modeName = (m: unknown) => MODE[String(m ?? "")] ?? String(m ?? "");
+  const modeKey = <X extends { key: string }>(r: X) => ({ ...r, key: modeName(r.key) });
+  const withMode = (rows: Record<string, unknown>[]) => rows.map((r) => ({ ...r, mode: modeName(r.mode) }));
+
   const exportTables = (which: Tab): ExportTable[] => {
     if (!R) return [];
     switch (which) {
@@ -371,7 +369,7 @@ export default function ReportsHub() {
             cols: [T("k", "Measure"), M("v", "Value", false)],
             rows: [
               { k: "Sales today", v: R.dToday.total },
-              { k: "Should be in counter", v: counterNow ?? 0 },
+              { k: "Should be in counter", v: counterNow ?? "not known" },
               { k: "Expenses today", v: R.dExpToday.total },
               { k: "Fresh crush today", v: R.dToday.freshCrush },
               { k: "Job-work: shop owes", v: R.dJw.shopOwes },
@@ -384,25 +382,36 @@ export default function ReportsHub() {
         ];
       case "sales":
         return [
-          { title: "Sales by item", cols: [T("key", "Item"), N("qty", "Qty", false), T("unit", "Unit"), N("count", "Entries"), M("amount", "Amount")], rows: R.sales.byItem },
-          { title: "Sales by customer", cols: [T("key", "Customer"), N("count", "Entries"), M("amount", "Amount")], rows: R.sales.byParty },
-          { title: "All sales", cols: [T("date", "Date"), T("source", "Source"), T("ref", "Ref"), T("party", "Party"), T("item", "Item"), T("qty", "Qty"), T("mode", "Mode"), M("amount", "Amount")], rows: R.sales.rows },
+          sumTable([["Invoice sales", R.sales.invoiceTotal], ["Counter sales", R.sales.counterTotal], ["of which fresh crush", R.sales.freshCrush], ["Sales before returns", R.sales.grossTotal], ["Returns and refunds", 0 - R.sales.refundTotal], ["Net sales", R.sales.total], ["GST in invoices", R.sales.invoiceTax]]),
+          { title: "Sales by day", cols: [T("key", "Date"), N("count", "Entries"), M("amount", "Amount")], rows: groupRows(R.sales.rows, "date") },
+          { title: "Sales by payment", cols: [T("key", "Paid by"), N("count", "Entries"), M("amount", "Amount")], rows: groupRows(R.sales.rows, "mode").map(modeKey) },
+          { title: "Sales by item", cols: [T("key", "Item"), N("qty", "Qty", false), T("unit", "Unit"), N("count", "Entries"), M("amount", "Amount")], rows: R.sales.allItems },
+          { title: "Sales by customer", cols: [T("key", "Customer"), N("count", "Entries"), M("amount", "Amount")], rows: R.sales.allParties },
+          { title: "All sales", cols: [T("date", "Date"), T("source", "Source"), T("ref", "Ref"), T("party", "Party"), T("item", "Item"), T("qty", "Qty"), T("mode", "Mode"), M("amount", "Amount")], rows: withMode(R.sales.rows) },
         ];
       case "purchase":
         return [
-          { title: "Purchases by item", cols: [T("key", "Item"), N("qty", "Qty", false), T("unit", "Unit"), M("amount", "Amount")], rows: R.purchase.byItem },
-          { title: "Purchases by supplier", cols: [T("key", "Supplier"), N("count", "Entries"), M("amount", "Amount")], rows: R.purchase.bySupplier },
-          { title: "All purchases", cols: [T("date", "Date"), T("source", "Source"), T("ref", "Bill"), T("party", "Supplier"), T("item", "Item"), T("qty", "Qty"), T("mode", "Mode"), M("amount", "Amount")], rows: R.purchase.rows },
+          sumTable([["Purchase bills", R.purchase.billTotal], ["Counter purchases", R.purchase.counterTotal], ["Total purchases", R.purchase.total], ["of which on udhaar", R.purchase.onCredit], ["GST in bills", R.purchase.billTax]]),
+          { title: "Purchases by day", cols: [T("key", "Date"), N("count", "Entries"), M("amount", "Amount")], rows: groupRows(R.purchase.rows, "date") },
+          { title: "Purchases by payment", cols: [T("key", "Paid by"), N("count", "Entries"), M("amount", "Amount")], rows: groupRows(R.purchase.rows, "mode").map(modeKey) },
+          { title: "Purchases by item", cols: [T("key", "Item"), N("qty", "Qty", false), T("unit", "Unit"), M("amount", "Amount")], rows: R.purchase.allItems },
+          { title: "Purchases by supplier", cols: [T("key", "Supplier"), N("count", "Entries"), M("amount", "Amount")], rows: R.purchase.allSuppliers },
+          { title: "All purchases", cols: [T("date", "Date"), T("source", "Source"), T("ref", "Bill"), T("party", "Supplier"), T("item", "Item"), T("qty", "Qty"), T("mode", "Mode"), M("amount", "Amount")], rows: withMode(R.purchase.rows) },
         ];
       case "expenses":
         return [
-          { title: "Expenses by category", cols: [T("key", "Category"), N("count", "Entries"), M("amount", "Amount")], rows: R.expenses.byCategory },
-          { title: "All expenses", cols: [T("date", "Date"), T("source", "Source"), T("item", "Category"), T("party", "Paid to"), T("mode", "Mode"), M("amount", "Amount")], rows: R.expenses.rows },
+          sumTable([["Expense desk", R.expenses.deskTotal], ["Paid at the counter", R.expenses.counterTotal], ["Total", R.expenses.total], ["of which salary", R.expenses.salary], ["of which supplier payments", R.expenses.supplierPayments]]),
+          { title: "Expenses by day", cols: [T("key", "Date"), N("count", "Entries"), M("amount", "Amount")], rows: groupRows(R.expenses.rows, "date") },
+          { title: "Expenses by payment", cols: [T("key", "Paid by"), N("count", "Entries"), M("amount", "Amount")], rows: groupRows(R.expenses.rows, "mode").map(modeKey) },
+          { title: "Expenses by category", cols: [T("key", "Category"), N("count", "Entries"), M("amount", "Amount")], rows: R.expenses.allCategories },
+          { title: "All expenses", cols: [T("date", "Date"), T("source", "Source"), T("item", "Category"), T("party", "Paid to"), T("mode", "Mode"), M("amount", "Amount")], rows: withMode(R.expenses.rows) },
         ];
       case "jobwork":
         return [
-          { title: "Job-work unsettled", cols: [T("customer", "Customer"), T("date", "Intake"), N("ageDays", "Age days", false), N("seedKg", "Seed kg"), T("cake", "Cake"), M("due", "Due")], rows: R.jobwork.outstanding },
-          { title: "Top customers", cols: [T("key", "Customer"), N("count", "Intakes"), N("seedKg", "Seed kg"), M("settled", "Settled")], rows: R.jobwork.byCustomer },
+          sumTable([["Shop owes customers", R.jobwork.shopOwes], ["Customers owe shop", R.jobwork.customersOwe], ["Settled in this period", R.jobwork.settledAmount]]),
+          { title: "All intakes", cols: [T("date", "Intake"), T("customer", "Customer"), N("seedKg", "Seed kg"), T("cake", "Khali"), M("advance", "Advance"), T("status", "Status"), T("settledOn", "Settled on"), M("amount", "Settled amount"), T("mode", "Paid by")], rows: withMode(R.jobwork.intakeRows) },
+          { title: "Job-work unsettled", cols: [T("customer", "Customer"), T("date", "Intake"), N("ageDays", "Age days", false), N("seedKg", "Seed kg"), T("cake", "Khali kept by"), M("due", "Due", false), T("who", "Who pays")], rows: R.jobwork.outstanding.map((o) => ({ ...o, cake: o.cake === "SHOP" ? "Shop" : "Customer", who: o.cake === "SHOP" ? "Shop owes customer" : "Customer owes shop" })) },
+          { title: "Job-work by customer", cols: [T("key", "Customer"), N("count", "Intakes"), N("seedKg", "Seed kg"), M("settled", "Settled")], rows: R.jobwork.allCustomers },
         ];
       case "mfg":
         return [
@@ -439,7 +448,7 @@ export default function ReportsHub() {
           { title: "Credit invoices", cols: [T("date", "Date"), T("invoiceNo", "Invoice"), T("party", "Party"), M("amount", "Amount"), M("paidInr", "Paid"), M("openInr", "Open"), T("status", "Status")], rows: R.udhaar.creditInvoices },
         ];
       default:
-        return [{ title: "Day book", cols: [T("date", "Date"), T("source", "Source"), T("type", "Type"), T("party", "Party"), T("detail", "Detail"), T("mode", "Mode"), M("in", "In"), M("out", "Out")], rows: R.daybook.rows }];
+        return [{ title: "Day book", cols: [T("date", "Date"), T("source", "Source"), T("type", "Type"), T("party", "Party"), T("detail", "Detail"), T("mode", "Mode"), M("in", "In"), M("out", "Out")], rows: withMode(R.daybook.rows) }];
     }
   };
 
@@ -470,13 +479,22 @@ export default function ReportsHub() {
     setBusy("excel");
     try {
       const tables = all ? TABS.flatMap((x) => exportTables(x.key).map((tb) => ({ ...tb, title: `${x.label} - ${tb.title}` }))) : exportTables(tab);
-      downloadBlob(`${all ? `mahadev_all-reports_${label.replace(/ → /, "_to_")}` : fileBase()}.xlsx`, await excelBlob(tables));
+      downloadBlob(`${all ? `mahadev_all-reports_${label.replace(/ → /, "_to_")}` : fileBase()}.xlsx`, await excelBlob(tables, await reportHead(all ? "All reports" : tabLabel, tab === "dashboard" && !all ? periodOf(t) : periodText)));
     } catch (e) {
       flash(e instanceof Error ? e.message : "Excel export failed");
     }
     setBusy(null);
   };
-  const makePdf = () => pdfBlob(`Mahadev Traders - ${tabLabel}`, `${tab === "dashboard" ? t : label} - generated ${new Date().toLocaleString("en-IN")}`, exportTables(tab));
+  const makePdf = () => makeTablesPdf(exportTables(tab), tabLabel, tab === "dashboard" ? periodOf(t) : periodText);
+  const saveOne = async (title: string) => {
+    const tb = exportTables(tab).find((x) => x.title === title);
+    if (!tb) return flash("Nothing to save.");
+    try {
+      await saveExcel(`${title} ${periodText}`, [tb], title, periodText);
+    } catch (e) {
+      flash(e instanceof Error ? e.message : "Excel export failed");
+    }
+  };
   const doPdf = async () => {
     setBusy("pdf");
     try {
@@ -885,14 +903,14 @@ export default function ReportsHub() {
             <Bars series={R.sales.series} />
           </Card>
           <div className="hub-grid2">
-            <Card title="By item" right={<CsvBtn name={`sales-by-item_${label}.csv`} rows={R.sales.byItem} />}>
-              <Table cols={[{ key: "key", label: "Item" }, { key: "qty", label: "Qty", num: true }, { key: "unit", label: "Unit" }, { key: "count", label: "Entries", num: true }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.sales.byItem} sum={["amount"]} />
+            <Card title="By item" right={<XlsBtn off={!R.sales.byItem.length} onClick={() => saveOne("Sales by item")} />}>
+              <Table cols={[{ key: "key", label: "Item" }, { key: "qty", label: "Qty", num: true }, { key: "unit", label: "Unit" }, { key: "count", label: "Entries", num: true }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.sales.allItems} sum={["amount"]} />
             </Card>
-            <Card title="By customer" right={<CsvBtn name={`sales-by-customer_${label}.csv`} rows={R.sales.byParty} />}>
-              <Table cols={[{ key: "key", label: "Customer" }, { key: "count", label: "Entries", num: true }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.sales.byParty} sum={["amount"]} />
+            <Card title="By customer" right={<XlsBtn off={!R.sales.byParty.length} onClick={() => saveOne("Sales by customer")} />}>
+              <Table cols={[{ key: "key", label: "Customer" }, { key: "count", label: "Entries", num: true }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.sales.allParties} sum={["amount"]} />
             </Card>
           </div>
-          <Card title="All sales" right={<CsvBtn name={`sales_${label}.csv`} rows={R.sales.rows} />}>
+          <Card title="All sales" right={<XlsBtn off={!R.sales.rows.length} onClick={() => saveOne("All sales")} />}>
             <Table cols={[{ key: "date", label: "Date" }, { key: "source", label: "Source" }, { key: "ref", label: "Ref" }, { key: "party", label: "Party" }, { key: "item", label: "Item" }, { key: "qty", label: "Qty" }, { key: "mode", label: "Mode" }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.sales.rows} sum={["amount"]} />
           </Card>
         </>
@@ -908,14 +926,14 @@ export default function ReportsHub() {
             <Bars series={R.purchase.series} />
           </Card>
           <div className="hub-grid2">
-            <Card title="By item" right={<CsvBtn name={`purchase-by-item_${label}.csv`} rows={R.purchase.byItem} />}>
-              <Table cols={[{ key: "key", label: "Item" }, { key: "qty", label: "Qty", num: true }, { key: "unit", label: "Unit" }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.purchase.byItem} sum={["amount"]} />
+            <Card title="By item" right={<XlsBtn off={!R.purchase.byItem.length} onClick={() => saveOne("Purchases by item")} />}>
+              <Table cols={[{ key: "key", label: "Item" }, { key: "qty", label: "Qty", num: true }, { key: "unit", label: "Unit" }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.purchase.allItems} sum={["amount"]} />
             </Card>
-            <Card title="By supplier" right={<CsvBtn name={`purchase-by-supplier_${label}.csv`} rows={R.purchase.bySupplier} />}>
-              <Table cols={[{ key: "key", label: "Supplier" }, { key: "count", label: "Entries", num: true }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.purchase.bySupplier} sum={["amount"]} />
+            <Card title="By supplier" right={<XlsBtn off={!R.purchase.bySupplier.length} onClick={() => saveOne("Purchases by supplier")} />}>
+              <Table cols={[{ key: "key", label: "Supplier" }, { key: "count", label: "Entries", num: true }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.purchase.allSuppliers} sum={["amount"]} />
             </Card>
           </div>
-          <Card title="All purchases" right={<CsvBtn name={`purchases_${label}.csv`} rows={R.purchase.rows} />}>
+          <Card title="All purchases" right={<XlsBtn off={!R.purchase.rows.length} onClick={() => saveOne("All purchases")} />}>
             <Table cols={[{ key: "date", label: "Date" }, { key: "source", label: "Source" }, { key: "ref", label: "Bill" }, { key: "party", label: "Supplier" }, { key: "item", label: "Item" }, { key: "qty", label: "Qty" }, { key: "mode", label: "Mode" }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.purchase.rows} sum={["amount"]} />
           </Card>
         </>
@@ -932,10 +950,10 @@ export default function ReportsHub() {
             <Bars series={R.expenses.series} />
           </Card>
           <div className="hub-grid2">
-            <Card title="By category" right={<CsvBtn name={`expenses-by-category_${label}.csv`} rows={R.expenses.byCategory} />}>
-              <Table cols={[{ key: "key", label: "Category" }, { key: "count", label: "Entries", num: true }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.expenses.byCategory} sum={["amount"]} />
+            <Card title="By category" right={<XlsBtn off={!R.expenses.byCategory.length} onClick={() => saveOne("Expenses by category")} />}>
+              <Table cols={[{ key: "key", label: "Category" }, { key: "count", label: "Entries", num: true }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.expenses.allCategories} sum={["amount"]} />
             </Card>
-            <Card title="All expenses" right={<CsvBtn name={`expenses_${label}.csv`} rows={R.expenses.rows} />}>
+            <Card title="All expenses" right={<XlsBtn off={!R.expenses.rows.length} onClick={() => saveOne("All expenses")} />}>
               <Table cols={[{ key: "date", label: "Date" }, { key: "source", label: "Source" }, { key: "item", label: "Category" }, { key: "party", label: "Paid to" }, { key: "mode", label: "Mode" }, { key: "amount", label: "Amount", num: true, fmt: money }]} rows={R.expenses.rows} sum={["amount"]} />
             </Card>
           </div>
@@ -956,7 +974,7 @@ export default function ReportsHub() {
             <Bars series={R.jobwork.series} money={false} />
           </Card>
           <div className="hub-grid2">
-            <Card title="Unsettled (as of now)" right={<CsvBtn name="jobwork-unsettled.csv" rows={R.jobwork.outstanding} />}>
+            <Card title="Unsettled (as of now)" right={<XlsBtn off={!R.jobwork.outstanding.length} onClick={() => saveOne("Job-work unsettled")} />}>
               <Table
                 cols={[
                   { key: "customer", label: "Customer" },
@@ -970,7 +988,7 @@ export default function ReportsHub() {
                 empty="Everything settled ✓" sum={["due", "seedKg"]} />
             </Card>
             <Card title="Top customers (seed kg)">
-              <Table cols={[{ key: "key", label: "Customer" }, { key: "count", label: "Intakes", num: true }, { key: "seedKg", label: "Seed kg", num: true }, { key: "settled", label: "Settled", num: true, fmt: money }]} rows={R.jobwork.byCustomer} sum={["seedKg", "settled"]} />
+              <Table cols={[{ key: "key", label: "Customer" }, { key: "count", label: "Intakes", num: true }, { key: "seedKg", label: "Seed kg", num: true }, { key: "settled", label: "Settled", num: true, fmt: money }]} rows={R.jobwork.allCustomers} sum={["seedKg", "settled"]} />
             </Card>
           </div>
         </>
@@ -989,7 +1007,7 @@ export default function ReportsHub() {
           <Card title="By product (barrels)">
             <Table cols={[{ key: "key", label: "Product" }, { key: "batches", label: "Barrels", num: true }, { key: "complete", label: "Complete", num: true }, { key: "flagged", label: "Flagged", num: true }, { key: "seedKg", label: "Seed kg", num: true }, { key: "oilKg", label: "Oil kg", num: true }, { key: "yieldPct", label: "Yield %", num: true }]} rows={R.mfg.byProduct} sum={["seedKg", "oilKg"]} />
           </Card>
-          <Card title="Barrels" right={<CsvBtn name={`barrels_${label}.csv`} rows={R.mfg.rows} />}>
+          <Card title="Barrels" right={<XlsBtn off={!R.mfg.rows.length} onClick={() => saveOne("Barrels")} />}>
             <Table
               cols={[
                 { key: "date", label: "Date" },
@@ -1003,7 +1021,7 @@ export default function ReportsHub() {
               ]}
               rows={R.mfg.rows} sum={["seedKg", "oilKg"]} />
           </Card>
-          <Card title="🫗 Fresh crush (our seed)" right={<CsvBtn name={`fresh-crush_${label}.csv`} rows={R.mfg.freshRows} />}>
+          <Card title="🫗 Fresh crush (our seed)" right={<XlsBtn off={!R.mfg.freshRows.length} onClick={() => saveOne("Fresh crush")} />}>
             <Table
               cols={[
                 { key: "date", label: "Date" },
@@ -1065,7 +1083,7 @@ export default function ReportsHub() {
               rows={R.tally.rows}
             />
           </Card>
-          <Card title="Book stock (Item master)" right={<CsvBtn name={`stock_${span.to}.csv`} rows={R.stock.items} />}>
+          <Card title="Book stock (Item master)" right={<XlsBtn off={!R.stock.items.length} onClick={() => saveOne("Book stock")} />}>
             <Table
               cols={[
                 { key: "name", label: "Item" },
@@ -1108,7 +1126,7 @@ export default function ReportsHub() {
             <Kpi label={`Counts off by ≥ ₹${R.cash.threshold}`} value={String(R.cash.mismatches)} tone={R.cash.mismatches ? "r" : undefined} />
           </div>
           <div className="hub-note">Counter movements from the Quick Register. Job-work advances and settlements are in the Day book.</div>
-          <Card title="Cash counts (Daily Closing / Quick Register tallies)" right={<CsvBtn name={`cash-counts_${label}.csv`} rows={R.cash.counts} />}>
+          <Card title="Cash counts (Daily Closing / Quick Register tallies)" right={<XlsBtn off={!R.cash.counts.length} onClick={() => saveOne("Cash counts")} />}>
             <Table
               cols={[
                 { key: "date", label: "Date" },
@@ -1129,7 +1147,7 @@ export default function ReportsHub() {
             <Kpi label="Credit GST invoices" value={String(R.udhaar.creditInvoices.filter((c) => c.status !== "paid").length)} sub="not fully paid" />
           </div>
           <div className="hub-note">From the Quick Register: udhaar sales minus &ldquo;Udhaar received&rdquo;, matched by the name typed. Use the same spelling each time.</div>
-          <Card title="Udhaar by person" right={<CsvBtn name={`udhaar_${span.to}.csv`} rows={R.udhaar.rows} />}>
+          <Card title="Udhaar by person" right={<XlsBtn off={!R.udhaar.rows.length} onClick={() => saveOne("Udhaar by person")} />}>
             <Table cols={[{ key: "name", label: "Name" }, { key: "given", label: "Udhaar given", num: true, fmt: money }, { key: "received", label: "Received", num: true, fmt: money }, { key: "balance", label: "Balance", num: true, fmt: (v) => <b className={(v as number) > 0 ? "o" : "g"}>{rs(v as number)}</b> }, { key: "last", label: "Last activity" }]} rows={R.udhaar.rows} empty="No udhaar recorded" sum={["given", "received", "balance"]} />
           </Card>
           <Card title="Credit invoices (Sales desk)">
@@ -1147,7 +1165,7 @@ export default function ReportsHub() {
           <div className="hub-note">
             In / Out are transaction values, including udhaar (credit) and UPI. For the money actually in the counter, see the Cash tab.
           </div>
-          <Card title="Day book — every transaction, newest first" right={<CsvBtn name={`daybook_${label}.csv`} rows={R.daybook.rows} />}>
+          <Card title="Day book — every transaction, newest first" right={<XlsBtn off={!R.daybook.rows.length} onClick={() => saveOne("Day book")} />}>
             <Table
               cols={[
                 { key: "date", label: "Date" },

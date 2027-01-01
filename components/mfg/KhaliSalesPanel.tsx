@@ -2,6 +2,7 @@
 
 // Manufacturing → "Khali (oil cake) sold" (owner only): the sale log for a date range with
 // totals. The sales themselves are entered in the Quick Register (Sale → Oil cake).
+import { saveRowsExcel } from "@/lib/reportFile";
 import { useCallback, useEffect, useState } from "react";
 import { useAccess } from "@/components/AccessProvider";
 import { businessDate } from "@/lib/register";
@@ -37,12 +38,7 @@ export default function KhaliSalesPanel() {
   const csv = () => {
     if (!data) return;
     const rows = [["Date", "Buyer", "Kg", "Rate", "Amount", "Paid by", "Note"], ...data.rows.map((r) => [r.date, r.partyName || "", r.unit === "kg" && r.qty ? r.qty : "", r.rateInr ?? "", r.amountInr, r.paymentMode, r.notes || ""])];
-    const blob = new Blob([rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n")], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `khali-sales-${from}-to-${to}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    void saveRowsExcel(`khali-sales-${from}-to-${to}`, rows, "Khali sales", `${from.split("-").reverse().join("-")} to ${to.split("-").reverse().join("-")}`, ["Kg", "Amount"]);
   };
 
   return (
@@ -52,7 +48,7 @@ export default function KhaliSalesPanel() {
         <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} className={box} aria-label="From" />
         <span>to</span>
         <input type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} className={box} aria-label="To" />
-        {!!data?.rows.length && <button className={box} onClick={csv}>⬇ CSV</button>}
+        {!!data?.rows.length && <button className={box} onClick={csv}>📊 Excel</button>}
         <span className="flex-1" />
         <a href="/register" className="underline text-xs">Add a sale: Quick Register → Sale → Oil cake</a>
       </div>

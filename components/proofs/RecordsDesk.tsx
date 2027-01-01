@@ -5,6 +5,7 @@
 // the register entry it proves. A second tab lists cash that left the
 // counter WITHOUT any proof, which is the check that matters for misuse.
 
+import { saveRowsExcel } from "@/lib/reportFile";
 import PrintButton from "@/components/print/PrintButton";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PROOF_META, SCAN_FIELDS, isScanKind, type ProofKind } from "@/lib/proofs";
@@ -159,11 +160,7 @@ export default function RecordsDesk() {
       r.fileName,
       r.fields ? Object.entries(r.fields).filter(([, v]) => v !== null && v !== "").map(([k, v]) => `${k}=${v}`).join("; ") : "",
     ]);
-    const text = [head, ...rows].map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["﻿" + text], { type: "text/csv" }));
-    a.download = `proofs_and_scans_${from}_to_${to}.csv`;
-    a.click();
+    void saveRowsExcel(`proofs_and_scans_${from}_to_${to}`, [head, ...rows], "Proofs and scans", `${from.split("-").reverse().join("-")} to ${to.split("-").reverse().join("-")}`);
   }
 
   return (
@@ -235,7 +232,7 @@ export default function RecordsDesk() {
               </button>
             ))}
             <button onClick={csv} disabled={!list.length}>
-              ⬇ CSV
+              📊 Excel
             </button>
             {!!pending && driveOn && (
               <button onClick={retry} title="Send pictures still kept in the app to Google Drive">
